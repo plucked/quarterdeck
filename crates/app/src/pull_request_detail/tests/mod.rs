@@ -8,3 +8,4 @@ mod header;
 mod large_diffs;
 mod queue_rails;
 mod split_comments;
+mod thread_card;

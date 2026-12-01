@@ -33,7 +33,8 @@ enum ButtonKind {
     Danger,
 }
 
-/// A small text button. `id` must be unique among its siblings.
+/// A small text button. `id` must be unique among its siblings; it is also
+/// the button's debug selector in tests.
 #[derive(IntoElement)]
 pub struct Button {
     id: ElementId,
@@ -133,6 +134,7 @@ impl RenderOnce for Button {
         };
         let kind = self.kind;
         let button = div()
+            .debug_selector(|| self.id.to_string())
             .id(self.id)
             .flex_none()
             .flex()

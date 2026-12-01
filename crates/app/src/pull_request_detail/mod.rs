@@ -128,6 +128,9 @@
 //! - `review_panel_rendering.rs`: the side panel's review tab.
 //! - `destination_switch_rendering.rs`: the GitHub / Local switch of where new comments go.
 //! - `thread_resolution.rs`: `ThreadResolution`, resolving or reopening a GitHub conversation.
+//! - `thread_link.rs`: `thread_link`, a GitHub conversation's link (its first comment's `https://` page).
+//! - `thread_link_copying.rs`: copying a conversation's link, and the copy-link button's short confirmation.
+//! - `copied_thread_link.rs`: `CopiedThreadLink`, the conversation whose link was just copied, with the timer ending that.
 //! - `action_panel.rs`: `ActionPanel`, the merge or close panel's options, choices and progress.
 //! - `pull_request_actions.rs`: merging (also as admin), closing and deleting the branch on GitHub.
 //! - `action_panel_rendering.rs`: the side panel's Actions tab: Merge… and Close…, and the open panel.
@@ -184,6 +187,7 @@ mod commit_check;
 mod composer_opening;
 mod context_expansion;
 mod context_loads;
+mod copied_thread_link;
 mod destination_switch_rendering;
 mod detail_content;
 mod detail_event;
@@ -277,6 +281,8 @@ mod sticky_header_rendering;
 mod studio_request;
 mod summary_rendering;
 mod syntax_highlighting;
+mod thread_link;
+mod thread_link_copying;
 mod thread_resolution;
 mod viewed_mark_destination;
 mod viewed_mark_recording;

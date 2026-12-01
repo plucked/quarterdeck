@@ -47,7 +47,7 @@ A fast native macOS app for reviewing GitHub pull requests: the ones you opened 
 
 **Commenting and reviewing**
 - Click the `+` beside a diff line to comment. In split view, both columns have a gutter button. To comment on several lines, select them on one side within a patch hunk and click **Comment on lines…**, or Shift-click another line’s `+` to extend an open comment. Double-click selects a word by default. To open a comment with a double-click, turn on **Settings → File Diff → Double-click to comment**.
-- Reply to, edit, delete and resolve GitHub conversations.
+- Reply to, edit, delete and resolve GitHub conversations. A conversation's first line holds its author, date, state and actions. The link icon there copies the conversation's GitHub link, for a colleague or for Claude; it shows a check for a moment once copied.
 - To propose a replacement, start a GitHub comment on one or more lines of the new version and click **Suggest change**. Edit the prefilled code and add the draft to your review.
 - Each comment goes either to GitHub, as a draft in your next review, or stays local. GitHub comments, replies, edits and review summaries open in **Rich text**. Apply a style as you type or format a selection. Use **Markdown** to edit the source and **Preview** to read the rendered draft. Formatting buttons stay visible while they fit, with the rest under **More**. In a rich list, Return starts another item, Return on an empty item ends the list, and Shift-Return continues the current item on a new line. Bold (⌘B), italic (⌘I), links (⌘K) and undo/redo (⌘Z/⇧⌘Z) also have shortcuts.
 - Submit a GitHub review: comment, approve or request changes, with a summary.

@@ -32,6 +32,10 @@ const ICONS: &[(&str, &[u8])] = &[
     format_icon!("numbered"),
     format_icon!("checklist"),
     (
+        "icons/check.svg",
+        include_bytes!("../../assets/icons/check.svg"),
+    ),
+    (
         "icons/file-group.svg",
         include_bytes!("../../assets/icons/file-group.svg"),
     ),

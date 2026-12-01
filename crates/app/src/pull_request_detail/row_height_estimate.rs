@@ -13,7 +13,9 @@ const SUMMARY_BAR_HEIGHT: f32 = 33.5;
 const FILE_HEADER_HEIGHT: f32 = 38.;
 const FILE_NOTE_HEIGHT: f32 = 34.;
 const FILE_END_HEIGHT: f32 = 16.;
-/// Typical heights of rows that do depend on their content.
+/// Typical heights of rows that do depend on their content. A comment card
+/// lies between a note's (~84 px with a one-line body) and a GitHub
+/// conversation's with one comment, a one-line body and Reply (~120 px).
 const COMMENT_CARD_HEIGHT: f32 = 110.;
 const COMPOSER_HEIGHT: f32 = 170.;
 const STATUS_ROW_HEIGHT: f32 = 156.;

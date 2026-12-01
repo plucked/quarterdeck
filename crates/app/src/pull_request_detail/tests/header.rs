@@ -52,7 +52,7 @@ fn long_title_uses_its_slot_at_rest_and_on_hover(cx: &mut TestAppContext) {
 }
 
 /// Gives the detail pane the same width constraint as the real review window.
-struct HeaderTestView(Entity<PullRequestDetail>);
+pub(super) struct HeaderTestView(pub(super) Entity<PullRequestDetail>);
 
 impl Render for HeaderTestView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {

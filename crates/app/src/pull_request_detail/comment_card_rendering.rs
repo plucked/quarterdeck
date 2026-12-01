@@ -7,9 +7,12 @@ use super::comment_editor::{CommentEditor, EditorTarget};
 use super::lines_label::lines_label;
 use super::pull_request_detail::PullRequestDetail;
 use super::review_comments::note_key;
+use super::thread_link::thread_link;
 use super::thread_resolution::ThreadResolution;
 use crate::avatar_images::Avatar;
-use crate::controls::{Button, NumberFlow, Pill, PillStyle, TextTooltip};
+use crate::controls::{
+    Button, IconButton, IconButtonTone, NumberFlow, Pill, PillStyle, TextTooltip,
+};
 use crate::diff_view::frame_file_row;
 use crate::display_text::short_date;
 use crate::markdown_view::MarkdownView;
@@ -18,6 +21,24 @@ use crate::theme;
 
 /// A comment author's avatar in the comment's header line.
 const COMMENT_AVATAR_SIZE: f32 = 18.;
+/// The copy-link button's icon, and its tooltip until clicked.
+const LINK_ICON: &str = "icons/format-link.svg";
+const COPY_LINK_TOOLTIP: &str = "Copy link to this conversation";
+/// The copy-link button's icon for a moment after a click.
+const COPIED_ICON: &str = "icons/check.svg";
+
+/// What the first comment's header shows for its whole conversation: the
+/// conversation's badges, beside the comment's, and its buttons, around the
+/// comment's Edit and Delete.
+#[derive(Default)]
+struct ThreadHeaderParts {
+    /// Resolved, Outdated.
+    badges: Vec<Pill>,
+    /// Copy link, first among the actions.
+    link: Option<IconButton>,
+    /// Resolve or Reopen, last among the actions.
+    resolution: Option<Button>,
+}
 
 impl PullRequestDetail {
     /// Card `card` of the diff, inside its file's frame: a GitHub
@@ -144,8 +165,9 @@ impl PullRequestDetail {
             .into_any_element()
     }
 
-    /// A GitHub conversation: its state and actions, every comment, the
-    /// viewer's draft replies, and a reply editor or button.
+    /// A GitHub conversation: every comment (the first one's header also
+    /// carrying the conversation's state and actions), the viewer's draft
+    /// replies, and a reply editor or button.
     fn render_thread_card(
         &self,
         thread: &ReviewThread,
@@ -153,41 +175,30 @@ impl PullRequestDetail {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let thread_id = thread.id.clone();
-        let mut header = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x_2()
-            .gap_y_1()
-            .text_xs()
-            .text_color(theme::muted())
-            .child(div().font_weight(FontWeight::MEDIUM).child("Conversation"));
-        if thread.is_resolved {
-            header = header.child(render_badge("Resolved", theme::success()));
+
+        // Every comment, the first with the conversation's state and actions.
+        let mut thread_parts = Some(self.thread_header_parts(thread, cx));
+        let mut card = card_frame().debug_selector(|| format!("thread-card-{thread_id}"));
+        for comment in &thread.comments {
+            card = card.child(self.render_thread_comment(comment, thread_parts.take(), cx));
         }
-        if thread.is_outdated {
-            let original = thread
-                .original_line
-                .map_or_else(String::new, |line| format!(" (was line {line})"));
-            header = header.child(render_badge(format!("Outdated{original}"), theme::muted()));
-        }
-        header = header.child(div().flex_1());
-        if let Some(resolution) = ThreadResolution::offered_for(thread) {
-            let resolving_id = thread_id.clone();
-            header = header.child(
-                Button::new(element_id("resolve", &thread_id), resolution.label())
-                    .ghost()
-                    .on_click(cx.listener(move |detail, _, _, cx| {
-                        detail.set_thread_resolution(resolving_id.clone(), resolution, cx);
-                    })),
-            );
+        // GitHub sends no conversation without comments; should one come, its
+        // state and actions still show on a line of their own.
+        if let Some(parts) = thread_parts {
+            let ThreadHeaderParts {
+                badges,
+                link,
+                resolution,
+            } = parts;
+            let actions = link
+                .map(IntoElement::into_any_element)
+                .into_iter()
+                .chain(resolution.map(IntoElement::into_any_element))
+                .collect();
+            card = card.child(render_header_row(div().children(badges), actions));
         }
 
-        // Every comment, then the viewer's draft replies.
-        let mut card = card_frame().child(header);
-        for comment in &thread.comments {
-            card = card.child(self.render_thread_comment(comment, cx));
-        }
+        // Then the viewer's draft replies.
         for reply in replies {
             if let Some(note) = self.review().comments.note(*reply) {
                 card = card.child(self.render_note_body(note, "Draft reply", cx));
@@ -230,11 +241,73 @@ impl PullRequestDetail {
         card
     }
 
+    /// What the first comment's header shows for the whole conversation:
+    /// its Resolved and Outdated badges, the copy-link button (an `https`
+    /// link only) and Resolve / Reopen when GitHub permits it.
+    fn thread_header_parts(
+        &self,
+        thread: &ReviewThread,
+        cx: &mut Context<Self>,
+    ) -> ThreadHeaderParts {
+        // The conversation's state.
+        let mut badges = Vec::new();
+        if thread.is_resolved {
+            badges.push(render_badge("Resolved", theme::success()));
+        }
+        if thread.is_outdated {
+            let original = thread
+                .original_line
+                .map_or_else(String::new, |line| format!(" (was line {line})"));
+            badges.push(render_badge(format!("Outdated{original}"), theme::muted()));
+        }
+
+        // Its link, then resolving or reopening it.
+        let link = thread_link(thread).map(|link| self.render_copy_link_button(thread, link, cx));
+        let resolution = ThreadResolution::offered_for(thread).map(|resolution| {
+            let resolving_id = thread.id.clone();
+            Button::new(element_id("resolve", &thread.id), resolution.label())
+                .ghost()
+                .on_click(cx.listener(move |detail, _, _, cx| {
+                    detail.set_thread_resolution(resolving_id.clone(), resolution, cx);
+                }))
+        });
+        ThreadHeaderParts {
+            badges,
+            link,
+            resolution,
+        }
+    }
+
+    /// The button copying `link`, the conversation's page on GitHub, to the
+    /// clipboard; for a moment after a click it shows a check in the accent
+    /// color and says the link was copied.
+    fn render_copy_link_button(
+        &self,
+        thread: &ReviewThread,
+        link: &str,
+        cx: &mut Context<Self>,
+    ) -> IconButton {
+        let (icon, tooltip, tone) = if self.is_thread_link_copied(&thread.id) {
+            (COPIED_ICON, "Copied", IconButtonTone::Accent)
+        } else {
+            (LINK_ICON, COPY_LINK_TOOLTIP, IconButtonTone::Quiet)
+        };
+        let (thread_id, link) = (thread.id.clone(), link.to_owned());
+        IconButton::new(element_id("copy-thread-link", &thread.id), icon, tooltip)
+            .tone(tone)
+            .on_click(cx.listener(move |detail, _, _, cx| {
+                detail.copy_thread_link(thread_id.clone(), link.clone(), cx);
+            }))
+    }
+
     /// One GitHub comment: author, date, pending mark, body, and edit and
-    /// delete when the viewer may; the editor while it is being edited.
+    /// delete when the viewer may; the editor while it is being edited. The
+    /// first comment of a conversation gets `thread_parts` (its state and
+    /// actions) in its header; the ones after it get a divider above.
     fn render_thread_comment(
         &self,
         comment: &ThreadComment,
+        thread_parts: Option<ThreadHeaderParts>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let editing = self.review().editor.as_ref().filter(|editor| {
@@ -244,36 +317,57 @@ impl PullRequestDetail {
             )
         });
         let is_editing = editing.is_some();
-        let mut header = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x_2()
-            .gap_y_1()
-            .text_xs()
-            .when(!comment.author_avatar_url.is_empty(), |header| {
-                header.child(Avatar::new(
+        let has_divider = thread_parts.is_none();
+        let ThreadHeaderParts {
+            mut badges,
+            link,
+            resolution,
+        } = thread_parts.unwrap_or_default();
+
+        // Who wrote it and when, then the badges: the conversation's, then its own.
+        if comment.is_pending {
+            badges.push(render_badge("Pending on GitHub", theme::accent()));
+        }
+        let selector = |name: &'static str| move || format!("{name}-{}", comment.id);
+        let leading = div()
+            .debug_selector(selector("thread-comment-leading"))
+            .when(!comment.author_avatar_url.is_empty(), |leading| {
+                leading.child(Avatar::new(
                     comment.author_avatar_url.clone(),
                     px(COMMENT_AVATAR_SIZE),
                 ))
             })
             .child(
                 div()
+                    .debug_selector(selector("thread-comment-login"))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(comment.author_login.clone()),
             )
             .child(
                 div()
+                    .debug_selector(selector("thread-comment-date"))
                     .text_color(theme::subtle())
                     .child(NumberFlow::label(short_date(&comment.created_at))),
-            );
-        if comment.is_pending {
-            header = header.child(render_badge("Pending on GitHub", theme::accent()));
-        }
-        let mut actions = div().flex().flex_none().ml_auto().gap_1();
+            )
+            .when(!badges.is_empty(), |leading| {
+                leading.child(
+                    div()
+                        .debug_selector(selector("thread-comment-badges"))
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(badges),
+                )
+            });
+
+        // The link, this comment's Edit and Delete, then resolving the conversation.
+        let mut actions: Vec<AnyElement> = link
+            .map(IntoElement::into_any_element)
+            .into_iter()
+            .collect();
         if comment.can_update && !is_editing {
             let (id, body) = (comment.id.clone(), comment.body.clone());
-            actions = actions.child(
+            actions.push(
                 Button::new(element_id("edit-comment", &comment.id), "Edit")
                     .ghost()
                     .on_click(cx.listener(move |detail, _, window, cx| {
@@ -285,20 +379,26 @@ impl PullRequestDetail {
                             window,
                             cx,
                         );
-                    })),
+                    }))
+                    .into_any_element(),
             );
         }
         if comment.can_delete {
             let id = comment.id.clone();
-            actions = actions.child(
+            actions.push(
                 Button::new(element_id("delete-comment", &comment.id), "Delete")
                     .ghost()
                     .on_click(cx.listener(move |detail, _, _, cx| {
                         detail.delete_github_comment(id.clone(), cx);
-                    })),
+                    }))
+                    .into_any_element(),
             );
         }
-        header = header.child(actions);
+        actions.extend(resolution.map(IntoElement::into_any_element));
+
+        // The header, then the body or its editor.
+        let header =
+            render_header_row(leading, actions).debug_selector(selector("thread-comment-header"));
         let body = self.render_comment_body(
             editing,
             element_id("edit", &comment.id),
@@ -311,9 +411,9 @@ impl PullRequestDetail {
             .flex()
             .flex_col()
             .gap_1()
-            .pt_2()
-            .border_t_1()
-            .border_color(theme::border())
+            .when(has_divider, |comment| {
+                comment.pt_2().border_t_1().border_color(theme::border())
+            })
             .child(header)
             .child(body)
     }
@@ -358,36 +458,30 @@ impl PullRequestDetail {
             NoteDestination::Local => theme::renamed(),
         };
         let key = SharedString::from(note_key(id));
-        let mut header = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x_2()
-            .gap_y_1()
-            .text_xs()
-            .child(render_badge(label, color))
-            .child(
-                div()
-                    .text_color(theme::subtle())
-                    .child(NumberFlow::label(lines)),
-            );
-        let mut actions = div().flex().flex_none().ml_auto().gap_1();
+        let leading = div().child(render_badge(label, color)).child(
+            div()
+                .text_color(theme::subtle())
+                .child(NumberFlow::label(lines)),
+        );
+        let mut actions = Vec::new();
         if !is_editing {
             let body = note.body.clone();
-            actions = actions.child(
+            actions.push(
                 Button::new(element_id("edit-note", &key), "Edit")
                     .ghost()
                     .on_click(cx.listener(move |detail, _, window, cx| {
                         detail.open_editor(EditorTarget::EditNote(id), &body, window, cx);
-                    })),
+                    }))
+                    .into_any_element(),
             );
         }
-        actions = actions.child(
+        actions.push(
             Button::new(element_id("delete-note", &key), "Delete")
                 .ghost()
-                .on_click(cx.listener(move |detail, _, _, cx| detail.delete_note(id, cx))),
+                .on_click(cx.listener(move |detail, _, _, cx| detail.delete_note(id, cx)))
+                .into_any_element(),
         );
-        header = header.child(actions);
+        let header = render_header_row(leading, actions);
         let body = self.render_comment_body(
             editing,
             element_id("edit-note-save", &key),
@@ -511,6 +605,53 @@ impl PullRequestDetail {
 /// An element id made of a name and a key (a comment or note id).
 pub(super) fn element_id(name: &str, key: &str) -> gpui::ElementId {
     gpui::ElementId::Name(format!("{name}-{key}").into())
+}
+
+/// A comment card's header line: `leading` (who wrote it and when, badges)
+/// at the left, `actions` at the right (left out when there are none, so
+/// it takes no room), all in `text_xs`. Lines break at the parts' full
+/// widths, so neither part is squeezed beside the other: in a narrow pane
+/// the actions move onto a line of their own, still at the right, and a
+/// part wider than its own line wraps within it.
+///
+/// The row itself has no column gap. Taffy (gpui's layout) gives a flex
+/// line's spare room to the auto margins on it and then skips the step that
+/// adds the gaps, so every gap on the line is 0 and the auto-margined item
+/// also ends the sum of the gaps short of the far edge; that put an avatar,
+/// a login and a date right against each other. So the leading part and the
+/// actions are one item each, keeping their own gaps inside, and the actions
+/// keep their distance with padding instead.
+fn render_header_row(leading: Div, actions: Vec<AnyElement>) -> Div {
+    let has_actions = !actions.is_empty();
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_y_1()
+        .text_xs()
+        .child(
+            leading
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_2()
+                .gap_y_1()
+                .min_w_0(),
+        )
+        .when(has_actions, |row| {
+            row.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .items_center()
+                    .ml_auto()
+                    .pl_2()
+                    .gap_1()
+                    .min_w_0()
+                    .children(actions),
+            )
+        })
 }
 
 /// The frame of a comment card.

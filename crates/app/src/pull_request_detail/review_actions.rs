@@ -80,6 +80,7 @@ impl PullRequestDetail {
         review.action_task = None;
         review.status = OperationStatus::Idle;
         review.claude_picker = None;
+        review.copied_link = None;
         review.drop_summary_editor();
     }
 }

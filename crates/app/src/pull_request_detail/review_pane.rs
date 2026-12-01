@@ -3,6 +3,7 @@ use qd_cache::NoteDestination;
 
 use super::comment_editor::CommentEditor;
 use super::comment_placement::CommentPlacement;
+use super::copied_thread_link::CopiedThreadLink;
 use super::operation_status::OperationStatus;
 use super::placed_card::PlacedCard;
 use super::review_comments::ReviewComments;
@@ -39,6 +40,8 @@ pub struct ReviewPane {
     /// submission would keep the drafts GitHub took, and they would be
     /// posted again.
     pub submission: Option<Task<()>>,
+    /// The conversation whose link was just copied, while its button says so.
+    pub copied_link: Option<CopiedThreadLink>,
 }
 
 impl ReviewPane {
@@ -67,6 +70,7 @@ impl Default for ReviewPane {
             load_task: None,
             action_task: None,
             submission: None,
+            copied_link: None,
         }
     }
 }

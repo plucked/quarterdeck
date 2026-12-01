@@ -12,6 +12,7 @@
 //! - `view_option.rs`: `view_option`, an option's select handler passing its value to the view.
 //! - `fold_chevron.rs`: `FoldChevron`, the button folding a group.
 //! - `file_path_label/`: `FilePathLabel`, a file path on one line that keeps the file name when cropped.
+//! - `icon_button.rs`: `IconButton` + `IconButtonTone`, a small square button holding one icon, with a tooltip.
 //! - `hover_expand.rs`: `HoverExpand`, inline text that reveals its full width when hovered.
 //! - `resize_handle.rs`: `ResizeHandle`, a divider dragged to resize the panel beside it.
 //! - `text_tooltip.rs`: `TextTooltip`, a short text shown over an element on hover.
@@ -26,6 +27,7 @@ mod checkbox;
 mod file_path_label;
 mod fold_chevron;
 mod hover_expand;
+mod icon_button;
 mod number_flow;
 mod pill;
 mod progress_bar;
@@ -45,6 +47,7 @@ pub use checkbox::{CheckState, Checkbox};
 pub use file_path_label::FilePathLabel;
 pub use fold_chevron::{FOLD_CHEVRON_SIZE, FoldChevron, FoldState};
 pub use hover_expand::HoverExpand;
+pub use icon_button::{IconButton, IconButtonTone};
 pub use number_flow::NumberFlow;
 pub use pill::{Pill, PillStyle};
 pub use progress_bar::ProgressBar;

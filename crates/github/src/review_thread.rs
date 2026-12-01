@@ -33,6 +33,9 @@ pub struct ThreadPermissions {
 pub struct ThreadComment {
     /// GitHub's node id, for editing and deleting.
     pub id: String,
+    /// The comment's page on GitHub (`https://github.com/{owner}/{repo}/pull/{number}#discussion_r{id}`),
+    /// as GitHub sends it, unchecked; a conversation's link is its first comment's.
+    pub url: String,
     /// Empty when the account is gone.
     pub author_login: String,
     /// The author's avatar; empty when the account is gone.

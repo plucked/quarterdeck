@@ -22,7 +22,7 @@ query ReviewState($owner: String!, $name: String!, $number: Int!, $cursor: Strin
           comments(first: 100) {
             pageInfo { hasNextPage endCursor }
             nodes {
-              id body createdAt viewerCanUpdate viewerCanDelete
+              id url body createdAt viewerCanUpdate viewerCanDelete
               author { login avatarUrl }
               pullRequestReview { state }
             }
@@ -40,7 +40,7 @@ query ThreadComments($thread: ID!, $cursor: String!) {
     comments(first: 100, after: $cursor) {
       pageInfo { hasNextPage endCursor }
       nodes {
-              id body createdAt viewerCanUpdate viewerCanDelete
+              id url body createdAt viewerCanUpdate viewerCanDelete
               author { login avatarUrl }
               pullRequestReview { state }
       }
@@ -242,6 +242,7 @@ struct PermissionsNode {
 #[serde(rename_all = "camelCase")]
 struct CommentNode {
     id: String,
+    url: String,
     body: String,
     created_at: String,
     viewer_can_update: bool,
@@ -341,6 +342,7 @@ impl ThreadNode {
                         .unwrap_or_default();
                     ThreadComment {
                         id: comment.id,
+                        url: comment.url,
                         author_login,
                         author_avatar_url,
                         body: comment.body,
@@ -389,7 +391,7 @@ mod tests {
     use super::*;
     use crate::graphql_response::GraphQlResponse;
 
-    /// Threads read with their side, lines, permissions and pending comments.
+    /// Threads read with their side, lines, permissions, comment links and pending comments.
     #[test]
     fn reads_review_state() {
         let json = r#"{"data": {
@@ -402,7 +404,8 @@ mod tests {
                     "originalLine": 10, "diffSide": "LEFT", "isResolved": false, "isOutdated": false,
                     "viewerCanReply": true, "viewerCanResolve": true, "viewerCanUnresolve": false,
                     "comments": {"nodes": [{
-                        "id": "C_1", "body": "Why?", "createdAt": "2026-01-01T00:00:00Z",
+                        "id": "C_1", "url": "https://github.com/octo/widgets/pull/7#discussion_r101",
+                        "body": "Why?", "createdAt": "2026-01-01T00:00:00Z",
                         "viewerCanUpdate": true, "viewerCanDelete": true,
                         "author": {"login": "me"}, "pullRequestReview": {"state": "PENDING"}
                     }]}
@@ -415,6 +418,7 @@ mod tests {
         comments["pageInfo"] = serde_json::json!({"hasNextPage":true,"endCursor":"next"});
         let mut second = comments["nodes"][0].clone();
         second["id"] = "C_2".into();
+        second["url"] = "https://github.com/octo/widgets/pull/7#discussion_r102".into();
         let response: GraphQlResponse<ReviewStateData> = serde_json::from_value(json).unwrap();
         let mut data = response.into_data().unwrap();
         let next=data.complete_comments(|thread,cursor|{
@@ -429,5 +433,13 @@ mod tests {
         let thread = &state.threads[0];
         assert_eq!((thread.side, thread.line), (LineSide::Old, Some(12)));
         assert!(thread.comments[0].is_pending);
+        assert_eq!(
+            thread.comments[0].url,
+            "https://github.com/octo/widgets/pull/7#discussion_r101"
+        );
+        assert_eq!(
+            thread.comments[1].url,
+            "https://github.com/octo/widgets/pull/7#discussion_r102"
+        );
     }
 }
