@@ -11,6 +11,7 @@ use crate::pull_request_detail::candidate_file::CandidateFile;
 use crate::pull_request_detail::instruction_check::InstructionCheck;
 use crate::pull_request_detail::open_drawer::OpenDrawer;
 use crate::pull_request_detail::prompt_filter_result::PromptFilterResult;
+use crate::pull_request_detail::prompt_filter_start::PromptFilterStart;
 
 /// The instruction every scenario here types.
 const INSTRUCTION: &str = "Hide all files that only rename things";
@@ -262,7 +263,10 @@ fn a_new_revision_clears_the_result_but_keeps_the_choices(cx: &mut TestAppContex
         assert!(!detail.prompt_filter.is_running());
         assert_eq!(detail.prompt_filter.instruction, InstructionCheck::Fits);
         assert_eq!(detail.prompt_filter.model, ClaudeModel::Opus);
-        assert_eq!(detail.focus_drawer.prompt_input.read(cx).text(), INSTRUCTION);
+        assert_eq!(
+            detail.focus_drawer.prompt_input.read(cx).text(),
+            INSTRUCTION
+        );
     });
 
     // The old result put back by hand marks nothing: its commits are not shown.
@@ -295,7 +299,8 @@ fn the_picked_model_is_restored(cx: &mut TestAppContext) {
     });
 }
 
-/// Every file viewed refuses a run and says so; an empty instruction refuses quietly.
+/// Every file viewed refuses a run with a hint that follows the marks; an
+/// empty instruction refuses quietly.
 #[gpui::test]
 fn a_run_needs_an_instruction_and_an_unviewed_file(cx: &mut TestAppContext) {
     // An empty instruction starts nothing and says nothing.
@@ -320,9 +325,17 @@ fn a_run_needs_an_instruction_and_an_unviewed_file(cx: &mut TestAppContext) {
     detail.update(cx, |detail, _| {
         assert_eq!(detail.prompt_filter.instruction, InstructionCheck::Fits);
         assert!(!detail.prompt_filter.is_running());
-        assert_eq!(
-            detail.prompt_filter.error.as_deref(),
-            Some("Every file is already viewed.")
-        );
+        assert_eq!(detail.prompt_filter.error, None);
+        let start = detail.prompt_filter_start_decision();
+        assert_eq!(start, PromptFilterStart::EveryFileViewed);
+        assert_eq!(start.hint(), Some("Every file is already viewed."));
+    });
+
+    // Unmarking one file takes the hint away and lets Filter start.
+    detail.update(cx, |detail, cx| detail.toggle_file_viewed(0, cx));
+    detail.update(cx, |detail, _| {
+        let start = detail.prompt_filter_start_decision();
+        assert_eq!(start, PromptFilterStart::Start);
+        assert_eq!(start.hint(), None);
     });
 }

@@ -43,10 +43,11 @@ impl PromptFilterStart {
         }
     }
 
-    /// The error line a refused start shows: only for every file viewed;
-    /// the other reasons already show (a disabled Filter button, the
-    /// too-long line) or need none.
-    pub fn error(self) -> Option<&'static str> {
+    /// The hint under a disabled Filter button: only for every file
+    /// viewed, worked out from the current marks so it goes as soon as a
+    /// file is unmarked; the other reasons already show (the too-long line,
+    /// the run's progress) or need none.
+    pub fn hint(self) -> Option<&'static str> {
         match self {
             Self::EveryFileViewed => Some("Every file is already viewed."),
             Self::Start
@@ -121,9 +122,9 @@ mod tests {
             assert_eq!(PromptFilterStart::decide(facts), expected, "{facts:?}");
         }
         assert_eq!(
-            PromptFilterStart::EveryFileViewed.error(),
+            PromptFilterStart::EveryFileViewed.hint(),
             Some("Every file is already viewed.")
         );
-        assert_eq!(PromptFilterStart::EmptyInstruction.error(), None);
+        assert_eq!(PromptFilterStart::EmptyInstruction.hint(), None);
     }
 }

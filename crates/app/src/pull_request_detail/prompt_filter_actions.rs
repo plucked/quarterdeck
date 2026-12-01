@@ -70,31 +70,32 @@ impl PullRequestDetail {
         cx.notify();
     }
 
+    /// Whether Filter starts a run now, by the instruction, the run state,
+    /// the loaded files and how many of them are viewed: the one decision
+    /// behind the Filter button, its hint and a click (or ⌘↩). Cheap: it
+    /// counts, it does not walk the files.
+    pub(super) fn prompt_filter_start_decision(&self) -> PromptFilterStart {
+        let loaded = self.loaded_files().len();
+        let unviewed = loaded.saturating_sub(self.file_review.viewed_count());
+        self.prompt_filter.start_decision(loaded, unviewed)
+    }
+
     /// Starts a run over the shown review's unviewed files when the
-    /// instruction, the files and the run state allow it; else says why
-    /// when there is something to say.
+    /// instruction, the files and the run state allow it; a refused start
+    /// changes nothing (the drawer already shows why).
     pub(super) fn start_prompt_filter(&mut self, cx: &mut Context<Self>) {
         // Decide by the files and marks as they are at the click.
-        let candidates = CandidateFile::unviewed(self.loaded_files(), |filename| {
-            self.file_review.is_viewed(filename)
-        });
-        let decision = self
-            .prompt_filter
-            .start_decision(self.loaded_files().len(), candidates.len());
-        match decision {
+        match self.prompt_filter_start_decision() {
             PromptFilterStart::Start => {}
             PromptFilterStart::AlreadyRunning
             | PromptFilterStart::NoFilesLoaded
             | PromptFilterStart::EmptyInstruction
             | PromptFilterStart::InstructionTooLong
-            | PromptFilterStart::EveryFileViewed => {
-                if let Some(error) = decision.error() {
-                    self.prompt_filter.error = Some(error.into());
-                    cx.notify();
-                }
-                return;
-            }
+            | PromptFilterStart::EveryFileViewed => return,
         }
+        let candidates = CandidateFile::unviewed(self.loaded_files(), |filename| {
+            self.file_review.is_viewed(filename)
+        });
 
         // Found at the click, so installing Claude Code needs no restart.
         let Some(program) = find_claude() else {

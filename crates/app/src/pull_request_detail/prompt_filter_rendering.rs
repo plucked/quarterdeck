@@ -3,7 +3,7 @@ use std::ops::Range;
 use gpui::{AnyElement, Context, IntoElement, div, prelude::*, px, uniform_list};
 use qd_studio::{AgentProgress, ClaudeModel};
 
-use super::instruction_check::InstructionCheck;
+use super::prompt_filter_start::PromptFilterStart;
 use super::pull_request_detail::PullRequestDetail;
 use crate::controls::{
     Button, FilePathLabel, PulsingStatus, SectionLabel, SegmentedControl, TextTooltip, view_option,
@@ -24,13 +24,11 @@ const VIEWED_MATCH_OPACITY: f32 = 0.5;
 
 impl PullRequestDetail {
     /// The prompt filter drawer, top to bottom: the instruction, the model,
-    /// Filter, the run's progress, the last failure, and the result waiting
-    /// for the reviewer.
+    /// Filter with the hint why it is off when it is not obvious, the run's
+    /// progress, the last failure, and the result waiting for the reviewer.
     pub(super) fn render_prompt_filter_drawer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = &self.prompt_filter;
-        let can_filter = state.instruction == InstructionCheck::Fits
-            && !self.loaded_files().is_empty()
-            && !state.is_running();
+        let start = self.prompt_filter_start_decision();
         div()
             .id("prompt-filter-drawer")
             .flex_none()
@@ -54,10 +52,17 @@ impl PullRequestDetail {
                 div().flex().child(
                     Button::new("prompt-filter-run", "Filter")
                         .primary()
-                        .disabled(!can_filter)
+                        .disabled(start != PromptFilterStart::Start)
                         .on_click(cx.listener(|detail, _, _, cx| detail.start_prompt_filter(cx))),
                 ),
             )
+            .children(start.hint().map(|hint| {
+                div()
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(theme::muted())
+                    .child(hint)
+            }))
             .when(state.is_running(), |drawer| {
                 drawer.child(
                     div()
