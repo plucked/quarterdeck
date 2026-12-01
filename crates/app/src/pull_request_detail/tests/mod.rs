@@ -7,6 +7,7 @@ mod diff_find;
 mod focus_mode;
 mod header;
 mod large_diffs;
+mod prompt_filter;
 mod queue_rails;
 mod split_comments;
 mod thread_card;

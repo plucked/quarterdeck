@@ -9,7 +9,7 @@
 //! and the side panel's Files, Review, Actions (merge, close) and Checks tabs.
 //!
 //! Files:
-//! - `tests/`: interaction scenarios for diff Find, split comment anchors, conversation cards and Comment now.
+//! - `tests/`: interaction scenarios for diff Find, split comment anchors, conversation cards, Comment now and the prompt filter's result.
 //! - `review_publication_gate.rs`: nonblocking arbitration of cancellation and durable publication.
 //! - `review_run_id.rs`: unique identities for concurrent review agent generations.
 //! - `review_agent_task.rs`: generation identity, snapshot and cancellation owned by a live task.
