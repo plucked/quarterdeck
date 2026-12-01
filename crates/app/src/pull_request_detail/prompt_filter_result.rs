@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use qd_studio::{ClaudeModel, PromptFilterMatch};
 
 use super::candidate_file::CandidateFile;
@@ -54,17 +56,26 @@ impl PromptFilterResult {
 
     /// The loaded-file indexes that applying the result marks viewed: each
     /// match whose file is still loaded under its name with the patch it
-    /// was judged at and is not viewed, each once, in match order.
+    /// was judged at and is not viewed, each once, in match order. Linear
+    /// in the matches and files: the names are indexed once per call.
     pub fn files_to_mark(
         &self,
         files: &[LoadedFile],
         is_viewed: impl Fn(&str) -> bool,
     ) -> Vec<usize> {
-        let mut indexes: Vec<usize> = Vec::new();
+        // Each loaded name's first index, for matches whose index moved.
+        let mut by_name: HashMap<&str, usize> = HashMap::with_capacity(files.len());
+        for (index, file) in files.iter().enumerate() {
+            by_name.entry(file.filename()).or_insert(index);
+        }
+
+        // Every unviewed match still at its judged patch, once.
+        let mut seen = HashSet::new();
+        let mut indexes = Vec::new();
         for matched in &self.matches {
-            if let Some(index) = matched.loaded_index(files)
+            if let Some(index) = matched.loaded_index_in(files, &by_name)
                 && !is_viewed(&matched.filename)
-                && !indexes.contains(&index)
+                && seen.insert(index)
             {
                 indexes.push(index);
             }

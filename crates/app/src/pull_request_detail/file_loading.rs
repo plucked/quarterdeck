@@ -141,6 +141,7 @@ impl PullRequestDetail {
                         Ok(fetched) => detail.take_fetched_changes(fetched, cx),
                         Err(error) => ChangedFiles::Failed(format!("{error:#}").into()),
                     });
+                    detail.refresh_prompt_filter_markable();
                     detail.rebuild_rows(ScrollAnchor::Top);
                     detail.resume_guided_review(cx);
                     detail.highlight_syntax(cx);

@@ -9,9 +9,11 @@ use super::prompt_filter_task::PromptFilterTask;
 /// The prompt filter of one detail pane, for the session: the check of the
 /// instruction typed (its text lives in the drawer's field), the model
 /// picked (restored at launch), the run in flight with its progress, the
-/// last failure, and the result waiting for the reviewer. A new load of the
-/// files clears the run and the result but keeps the instruction and the
-/// model.
+/// last failure, the result waiting for the reviewer, and how many of its
+/// files Mark N viewed marks now (`markable`, worked out by the detail
+/// whenever the result, the viewed marks or the loaded files change, so
+/// rendering reads a number). A new load of the files clears the run and
+/// the result but keeps the instruction and the model.
 #[derive(Default)]
 pub(super) struct PromptFilterState {
     pub instruction: InstructionCheck,
@@ -20,6 +22,7 @@ pub(super) struct PromptFilterState {
     pub progress: Option<AgentProgress>,
     pub error: Option<String>,
     pub result: Option<PromptFilterResult>,
+    pub markable: usize,
 }
 
 impl PromptFilterState {
@@ -116,9 +119,10 @@ impl PromptFilterState {
         self.error = None;
     }
 
-    /// Drops the result: marked, dismissed or no longer fitting the files.
+    /// Drops the result (marked, dismissed or no longer fitting the files) and its count.
     pub fn clear_result(&mut self) {
         self.result = None;
+        self.markable = 0;
     }
 
     /// Forgets the run and the result made for files no longer shown (a

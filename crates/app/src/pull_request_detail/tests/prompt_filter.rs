@@ -119,6 +119,7 @@ fn finish_with_matches(detail: &Entity<PullRequestDetail>, cx: &mut TestAppConte
             ClaudeModel::Haiku,
             Some(0.02),
         ));
+        detail.refresh_prompt_filter_markable();
         cx.notify();
     });
 }
@@ -175,6 +176,14 @@ fn applying_marks_the_matches_viewed_and_undo_restores_them(cx: &mut TestAppCont
     });
     let markable = detail.update(cx, |detail, _| detail.prompt_filter_markable());
     assert_eq!(markable, 1);
+
+    // Unmarking it again counts it again.
+    detail.update(cx, |detail, cx| {
+        let index = file_index(detail, FORMATTED);
+        detail.toggle_file_viewed(index, cx);
+        assert_eq!(detail.prompt_filter_markable(), 2);
+        detail.toggle_file_viewed(index, cx);
+    });
 
     // Apply: only the still unviewed match is marked, and the interaction ends.
     detail.update(cx, PullRequestDetail::apply_prompt_filter);

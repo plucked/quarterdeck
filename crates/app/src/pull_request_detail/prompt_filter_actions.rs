@@ -205,6 +205,7 @@ impl PullRequestDetail {
                 .match_scroll
                 .scroll_to_item(0, ScrollStrategy::Top);
         }
+        self.refresh_prompt_filter_markable();
         cx.notify();
     }
 
@@ -220,40 +221,44 @@ impl PullRequestDetail {
         self.end_prompt_filter_interaction(cx);
     }
 
-    /// How many matches "Mark N viewed" marks now.
+    /// How many matches "Mark N viewed" marks now, as last worked out.
     pub(super) fn prompt_filter_markable(&self) -> usize {
-        self.prompt_filter.result.as_ref().map_or(0, |result| {
-            result
-                .files_to_mark(self.loaded_files(), |filename| {
+        self.prompt_filter.markable
+    }
+
+    /// Works out again how many matches Mark N viewed marks: called where
+    /// the result, the viewed marks or the loaded files change, so
+    /// rendering reads a number.
+    pub(super) fn refresh_prompt_filter_markable(&mut self) {
+        self.prompt_filter.markable = self.prompt_filter_files_to_mark().len();
+    }
+
+    /// The loaded-file indexes Mark N viewed marks: the result's unviewed
+    /// matches still at their judged patch, and none for a result made for
+    /// other files than those shown. The one decision behind the button's
+    /// count and the marking itself.
+    fn prompt_filter_files_to_mark(&self) -> Vec<usize> {
+        let shown = self.prompt_filter_snapshot();
+        self.prompt_filter
+            .result
+            .as_ref()
+            .filter(|result| Some(&result.snapshot) == shown.as_ref())
+            .map_or_else(Vec::new, |result| {
+                result.files_to_mark(self.loaded_files(), |filename| {
                     self.file_review.is_viewed(filename)
                 })
-                .len()
-        })
+            })
     }
 
     /// Marks the result's unviewed, unchanged matches viewed in one bulk
     /// action, so Undo and the GitHub viewed sync treat it like any other,
-    /// then ends the filter's interaction; a result made for other files
-    /// than those shown marks nothing.
+    /// then ends the filter's interaction; a result with nothing to mark
+    /// (made for other files than those shown) changes nothing.
     pub(super) fn apply_prompt_filter(&mut self, cx: &mut Context<Self>) {
-        // Decide which files, only for the files the result was made for.
-        let shown = self.prompt_filter_snapshot();
-        let Some(result) = self
-            .prompt_filter
-            .result
-            .as_ref()
-            .filter(|result| Some(&result.snapshot) == shown.as_ref())
-        else {
-            return;
-        };
-        let indexes = result.files_to_mark(self.loaded_files(), |filename| {
-            self.file_review.is_viewed(filename)
-        });
+        let indexes = self.prompt_filter_files_to_mark();
         if indexes.is_empty() {
             return;
         }
-
-        // Mark them in one action, then end the interaction.
         self.set_files_viewed(&indexes, true, cx);
         self.end_prompt_filter_interaction(cx);
     }

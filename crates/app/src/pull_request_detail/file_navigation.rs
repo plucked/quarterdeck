@@ -161,6 +161,7 @@ impl PullRequestDetail {
         self.viewed_undo.clear();
         let toggle = self.file_review.toggle_viewed(&loaded);
         self.record_viewed_toggles(vec![toggle], &scope, cx);
+        self.refresh_prompt_filter_markable();
         self.rebuild_file_rows(file);
         cx.notify();
     }

@@ -45,6 +45,7 @@ impl PullRequestDetail {
         for forgotten in outdated {
             forgotten.record(scope.clone(), cx);
         }
+        self.refresh_prompt_filter_markable();
         self.rebuild_rows(self.anchor_at_top());
         cx.notify();
     }
@@ -72,6 +73,7 @@ impl PullRequestDetail {
         }
         // Save them together: the GitHub send is scheduled once for the Undo.
         self.record_viewed_toggles(toggles, &scope, cx);
+        self.refresh_prompt_filter_markable();
         self.rebuild_rows(self.anchor_at_top());
         cx.notify();
     }
