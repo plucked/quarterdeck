@@ -7,7 +7,7 @@ use gpui::{App, ClickEvent, ElementId, IntoElement, RenderOnce, Window, div, pre
 use crate::theme;
 
 /// Size of the clickable square.
-const BUTTON_SIZE: f32 = 22.;
+pub(super) const TREE_LOCATE_BUTTON_SIZE: f32 = 22.;
 /// Width and height of the drawn tree.
 const GLYPH_WIDTH: f32 = 14.;
 const GLYPH_HEIGHT: f32 = 12.;
@@ -106,7 +106,7 @@ impl RenderOnce for TreeLocateButton {
             .id(self.id)
             .debug_selector(move || selector_id.to_string())
             .flex_none()
-            .size(px(BUTTON_SIZE))
+            .size(px(TREE_LOCATE_BUTTON_SIZE))
             .flex()
             .items_center()
             .justify_center()

@@ -4,7 +4,10 @@ use super::pull_request_detail::PullRequestDetail;
 use super::viewed_change::ViewedChange;
 
 impl PullRequestDetail {
-    /// Applies one explicit bulk action and remembers only the files it changes.
+    /// Applies one explicit bulk action and remembers only the files it
+    /// changes. Unmarking (Reset viewed, a folder or group unmark) also drops
+    /// the outdated marks of files flagged as changed since viewed: locally,
+    /// not sent to GitHub, and not restored by Undo.
     pub(super) fn set_files_viewed(
         &mut self,
         indices: &[usize],
@@ -16,10 +19,15 @@ impl PullRequestDetail {
         };
         self.viewed_undo.clear();
         let mut toggles = Vec::new();
+        let mut outdated = Vec::new();
         for index in indices {
             let Some(file) = self.loaded_files().get(*index).cloned() else {
                 continue;
             };
+            // Unmarking also drops a mark made for an older patch, so the file is not flagged again.
+            if !viewed && let Some(forgotten) = self.file_review.forget_outdated_mark(&file) {
+                outdated.push(forgotten);
+            }
             let before = self.file_review.state_of(&file);
             if let Some(toggle) = self.file_review.set_viewed(&file, viewed) {
                 self.viewed_undo.push(ViewedChange {
@@ -33,6 +41,10 @@ impl PullRequestDetail {
         }
         // Save them together: the GitHub send is scheduled once for the action.
         self.record_viewed_toggles(toggles, &scope, cx);
+        // Outdated rows go locally only: GitHub dropped its own mark when the file changed.
+        for forgotten in outdated {
+            forgotten.record(scope.clone(), cx);
+        }
         self.rebuild_rows(self.anchor_at_top());
         cx.notify();
     }

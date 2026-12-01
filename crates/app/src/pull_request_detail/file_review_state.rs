@@ -36,14 +36,19 @@ impl StartingFold {
     }
 }
 
-/// Which of the selected pull request's files are viewed and which are
-/// collapsed, by file name. How each starts is `StartingFold::decide`'s:
-/// viewed and very large files fold, large ones when the Large diffs
-/// setting says so.
+/// Which of the selected pull request's files are viewed, which changed
+/// since they were marked viewed, and which are collapsed, by file name.
+/// How each starts is `StartingFold::decide`'s: viewed and very large files
+/// fold, large ones when the Large diffs setting says so.
 #[derive(Debug, Default)]
 pub struct FileReviewState {
     viewed: HashSet<String>,
     collapsed: HashSet<String>,
+    /// The files with a saved viewed mark made for another patch: they
+    /// changed since the user viewed them, so they are not viewed (as on
+    /// GitHub) and say so. A file leaves it when marked viewed again; a load
+    /// starts afresh from the saved marks.
+    changed_since_viewed: HashSet<String>,
     /// The collapsed files the Large diffs setting folded (at load or on a
     /// change to Collapse) and the user has not touched since, so a change
     /// to Show unfolds exactly these. A file leaves it when the user folds
@@ -53,8 +58,11 @@ pub struct FileReviewState {
 
 impl FileReviewState {
     /// The state for freshly loaded `files`: a saved mark counts only when
-    /// its fingerprint matches the file's current patch, and each file
-    /// starts as `StartingFold::decide` says for `large_diffs`.
+    /// its fingerprint matches the file's current patch (one for another
+    /// patch flags the file as changed since viewed, unless its fingerprint
+    /// is revision-scoped: then a new revision alone changed it, and the
+    /// file is only unviewed), and each file starts as
+    /// `StartingFold::decide` says for `large_diffs`.
     pub fn for_loaded(
         files: &[LoadedFile],
         viewed_marks: &[ViewedFile],
@@ -68,10 +76,21 @@ impl FileReviewState {
         let mut state = Self::default();
         for loaded in files {
             let filename = loaded.filename();
-            let is_viewed = marks.get(filename) == Some(&loaded.fingerprint);
-            if is_viewed {
-                state.viewed.insert(filename.to_owned());
-            }
+            // A mark for this patch is viewed; one for another patch is outdated.
+            let is_viewed = match marks.get(filename) {
+                Some(fingerprint) if *fingerprint == loaded.fingerprint => {
+                    state.viewed.insert(filename.to_owned());
+                    true
+                }
+                // A pure rename or mode change read from a whole diff: its mark
+                // cannot tell whether the file changed, so it claims nothing.
+                Some(_) if PatchFingerprint::is_revision_scoped(&loaded.file) => false,
+                Some(_) => {
+                    state.changed_since_viewed.insert(filename.to_owned());
+                    false
+                }
+                None => false,
+            };
             // Fold as decided, remembering the folds that are the setting's.
             match StartingFold::decide(loaded.diff_size(), is_viewed, large_diffs) {
                 StartingFold::Expanded => {}
@@ -92,6 +111,7 @@ impl FileReviewState {
         FileDiffState {
             is_collapsed: self.collapsed.contains(file.filename()),
             is_viewed: self.viewed.contains(file.filename()),
+            is_changed_since_viewed: self.changed_since_viewed.contains(file.filename()),
         }
     }
 
@@ -101,6 +121,11 @@ impl FileReviewState {
 
     pub fn is_viewed(&self, filename: &str) -> bool {
         self.viewed.contains(filename)
+    }
+
+    /// Whether the file was marked viewed at another patch: it changed since.
+    pub fn is_changed_since_viewed(&self, filename: &str) -> bool {
+        self.changed_since_viewed.contains(filename)
     }
 
     /// Marks `file` viewed (collapsing it) or not viewed (expanding it), for
@@ -118,9 +143,21 @@ impl FileReviewState {
         }
     }
 
-    /// Marks `file` viewed (collapsing it) or unmarks it (expanding it,
-    /// unless it is very large: only an explicit expand of that file opens
-    /// one, so it keeps its fold and shows its note).
+    /// Drops `file`'s outdated mark (Reset viewed, or a bulk unmark): the
+    /// file is no longer flagged as changed since viewed, and the returned
+    /// unmark deletes the outdated row locally. `None` when it had none.
+    /// Not a viewed change: it goes neither to GitHub nor into Undo.
+    pub fn forget_outdated_mark(&mut self, file: &LoadedFile) -> Option<ViewedToggle> {
+        let filename = file.filename();
+        self.changed_since_viewed
+            .remove(filename)
+            .then(|| ViewedToggle::Unmarked(filename.to_owned()))
+    }
+
+    /// Marks `file` viewed (collapsing it; a new mark replaces an outdated
+    /// one) or unmarks it (expanding it, unless it is very large: only an
+    /// explicit expand of that file opens one, so it keeps its fold and
+    /// shows its note).
     pub fn toggle_viewed(&mut self, file: &LoadedFile) -> ViewedToggle {
         let filename = file.filename().to_owned();
         self.folded_by_setting.remove(&filename);
@@ -130,6 +167,7 @@ impl FileReviewState {
             }
             ViewedToggle::Unmarked(filename)
         } else {
+            self.changed_since_viewed.remove(&filename);
             self.viewed.insert(filename.clone());
             self.collapsed.insert(filename.clone());
             ViewedToggle::Marked(ViewedFile {
@@ -298,6 +336,128 @@ mod tests {
         assert!(state.state_of(&unchanged).is_viewed);
         assert!(state.state_of(&unchanged).is_collapsed);
         assert!(!state.state_of(&changed).is_viewed);
+    }
+
+    /// A mark made for another patch flags the file as changed since viewed,
+    /// unviewed and expanded; a matching mark or none flags nothing.
+    #[test]
+    fn outdated_mark_flags_the_file_changed_since_viewed() {
+        let unchanged = loaded("a.rs", "@@ -1 +1 @@\n-a\n+b\n");
+        let changed = loaded("b.rs", "@@ -1 +1 @@\n-c\n+e\n");
+        let unmarked = loaded("c.rs", "@@ -1 +1 @@\n-f\n+g\n");
+        let marks = [
+            ViewedFile {
+                filename: "a.rs".into(),
+                fingerprint: unchanged.fingerprint,
+            },
+            ViewedFile {
+                filename: "b.rs".into(),
+                fingerprint: loaded("b.rs", "@@ -1 +1 @@\n-c\n+d\n").fingerprint,
+            },
+        ];
+        let files = [unchanged.clone(), changed.clone(), unmarked.clone()];
+        let state = FileReviewState::for_loaded(&files, &marks, LargeDiffs::Shown);
+
+        assert!(!state.is_changed_since_viewed("a.rs"));
+        assert!(state.is_changed_since_viewed("b.rs"));
+        assert!(!state.is_changed_since_viewed("c.rs"));
+        let changed_state = state.state_of(&changed);
+        assert!(changed_state.is_changed_since_viewed);
+        assert!(!changed_state.is_viewed);
+        assert!(!changed_state.is_collapsed);
+        assert_eq!(state.viewed_count(), 1);
+    }
+
+    /// A file whose fingerprint includes the revision (no patch, no blob
+    /// SHA) is unviewed by a new revision but not claimed to have changed.
+    #[test]
+    fn a_revision_scoped_mark_is_not_flagged() {
+        let at = |head: &str| qd_github::PullRequestRevision {
+            head_sha: head.into(),
+            base_sha: "base".into(),
+        };
+        let renamed = PullRequestFile {
+            filename: "src/new.rs".into(),
+            previous_filename: Some("src/old.rs".into()),
+            status: "renamed".into(),
+            additions: 0,
+            deletions: 0,
+            patch: None,
+            sha: None,
+        };
+        let before =
+            LoadedFile::at_revision(renamed.clone(), DiffOptions::default(), Some(&at("one")));
+        let after = LoadedFile::at_revision(renamed, DiffOptions::default(), Some(&at("two")));
+        let mark = ViewedFile {
+            filename: "src/new.rs".into(),
+            fingerprint: before.fingerprint,
+        };
+        let state = FileReviewState::for_loaded(
+            std::slice::from_ref(&after),
+            std::slice::from_ref(&mark),
+            LargeDiffs::Shown,
+        );
+        assert!(!state.state_of(&after).is_viewed);
+        assert!(!state.is_changed_since_viewed("src/new.rs"));
+    }
+
+    /// Forgetting an outdated mark clears the flag once and unmarks the
+    /// file's row; a file without one gives nothing.
+    #[test]
+    fn forgetting_an_outdated_mark_clears_the_flag() {
+        let changed = loaded("b.rs", "@@ -1 +1 @@\n-c\n+e\n");
+        let plain = loaded("c.rs", "@@ -1 +1 @@\n-f\n+g\n");
+        let outdated = ViewedFile {
+            filename: "b.rs".into(),
+            fingerprint: loaded("b.rs", "@@ -1 +1 @@\n-c\n+d\n").fingerprint,
+        };
+        let mut state = FileReviewState::for_loaded(
+            &[changed.clone(), plain.clone()],
+            std::slice::from_ref(&outdated),
+            LargeDiffs::Shown,
+        );
+        assert_eq!(
+            state.forget_outdated_mark(&changed),
+            Some(ViewedToggle::Unmarked("b.rs".into()))
+        );
+        assert!(!state.is_changed_since_viewed("b.rs"));
+        assert_eq!(state.forget_outdated_mark(&changed), None);
+        assert_eq!(state.forget_outdated_mark(&plain), None);
+    }
+
+    /// Marking a changed file viewed again clears its flag; unmarking it
+    /// afterwards does not bring the flag back, nor does a load whose marks
+    /// match.
+    #[test]
+    fn marking_viewed_again_clears_the_flag() {
+        let changed = loaded("b.rs", "@@ -1 +1 @@\n-c\n+e\n");
+        let outdated = ViewedFile {
+            filename: "b.rs".into(),
+            fingerprint: loaded("b.rs", "@@ -1 +1 @@\n-c\n+d\n").fingerprint,
+        };
+        let mut state = FileReviewState::for_loaded(
+            std::slice::from_ref(&changed),
+            std::slice::from_ref(&outdated),
+            LargeDiffs::Shown,
+        );
+        assert!(state.is_changed_since_viewed("b.rs"));
+
+        // Marked viewed: the new mark replaces the outdated one.
+        let ViewedToggle::Marked(mark) = state.toggle_viewed(&changed) else {
+            panic!("expected a new mark");
+        };
+        assert!(!state.is_changed_since_viewed("b.rs"));
+        assert!(state.state_of(&changed).is_viewed);
+
+        // Unmarked again: not viewed, and not flagged either.
+        state.toggle_viewed(&changed);
+        assert!(!state.is_changed_since_viewed("b.rs"));
+
+        // A load with the new mark: viewed, not flagged.
+        let reloaded =
+            FileReviewState::for_loaded(std::slice::from_ref(&changed), &[mark], LargeDiffs::Shown);
+        assert!(reloaded.state_of(&changed).is_viewed);
+        assert!(!reloaded.is_changed_since_viewed("b.rs"));
     }
 
     /// Marking viewed collapses the file; unmarking expands it again.

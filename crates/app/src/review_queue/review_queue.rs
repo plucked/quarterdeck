@@ -22,6 +22,7 @@ use super::queue_stacks::read_cached_stacks;
 use super::queue_trees::QueueTrees;
 use super::refresh_schedule::RefreshSchedule;
 use super::refresh_status::RefreshStatus;
+use super::refreshed_version::RefreshedVersion;
 use super::restore_phase::RestorePhase;
 use super::selection_origin::SelectionOrigin;
 use super::stack_key::StackKey;
@@ -101,6 +102,9 @@ pub struct ReviewQueue {
     collapsed: CollapsedGroups,
     pub(super) selected: Option<PullRequest>,
     pub(super) selection_origin: SelectionOrigin,
+    /// What the running refresh did to the selection's version, so it
+    /// re-checks the shown commits only when nothing asked for them yet.
+    pub(super) refreshed_version: RefreshedVersion,
     pub(super) refresh_status: RefreshStatus,
     pub(super) refresh_schedule: RefreshSchedule,
     /// The sidebar list: rows differ in height (a stack layer is one line).
@@ -186,6 +190,7 @@ impl ReviewQueue {
             collapsed: CollapsedGroups::from_saved(saved.folded_groups),
             selected: None,
             selection_origin: SelectionOrigin::Listed,
+            refreshed_version: RefreshedVersion::Unchanged,
             refresh_status,
             refresh_schedule: RefreshSchedule::default(),
             queue_list: ListState::new(0, ListAlignment::Top, px(QUEUE_LIST_OVERDRAW)),

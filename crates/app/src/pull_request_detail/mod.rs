@@ -75,6 +75,11 @@
 //! - `changed_rows.rs`: `ChangedRows`, the part of a file's rows a rebuild changed.
 //! - `changed_files.rs`: `ChangedFiles`, the load state of the files.
 //! - `fetch_changed_files.rs`: gets a pull request's files from the cache, asking GitHub as little as possible.
+//! - `commit_check.rs`: `CommitCheck`, whether a load asks for the commits although the cache is current for `updated_at`.
+//! - `revision_recheck.rs`: `RevisionRecheck`, what a queue refresh's re-check of the shown commits does now.
+//! - `recheck_facts.rs`: `RecheckFacts`, what that decision is made from.
+//! - `recheck_status.rs`: `RecheckStatus`, whether a re-check waits, or stopped for a pull request GitHub says is gone, and how it moves on a success or a failure.
+//! - `recheck_failure.rs`: `RecheckFailure`, whether a failed check (404 or 410) stops the re-checks.
 //! - `file_set_update.rs`: `FileSetUpdate`, whether cached files are confirmed or refetched.
 //! - `loaded_file.rs`: `LoadedFile`, a changed file with its built diff, colors and sizes.
 //! - `diff_size.rs`: `DiffSize` (small, large, very large) and its thresholds `LARGE_DIFF_LINES` and `HUGE_DIFF_LINES`.
@@ -166,6 +171,7 @@ mod comment_editor;
 mod comment_placement;
 mod comment_range;
 mod comment_scope;
+mod commit_check;
 mod composer_opening;
 mod context_expansion;
 mod context_loads;
@@ -224,10 +230,14 @@ mod review_pane;
 mod review_panel_rendering;
 mod review_save_actions;
 
+mod recheck_facts;
+mod recheck_failure;
+mod recheck_status;
 mod review_agent_task;
 mod review_publication_gate;
 mod review_run_id;
 mod review_target;
+mod revision_recheck;
 mod row_height_estimate;
 mod row_rebuilding;
 mod row_rendering;

@@ -33,6 +33,12 @@ const COUNT_CHARACTER_WIDTH: f32 = 6.1;
 const FILE_ICON_SIZE: f32 = 16.;
 /// How visible a viewed file's icon is, so it fades with the name.
 const VIEWED_ICON_OPACITY: f32 = 0.5;
+/// Edge length of the dot on a file's viewed box when the file changed
+/// since it was marked viewed, and how far it reaches past the box's corner.
+const CHANGED_DOT_SIZE: f32 = 7.;
+const CHANGED_DOT_OVERHANG: f32 = 2.;
+/// What the dot's tooltip says.
+const CHANGED_SINCE_VIEWED_HINT: &str = "Changed since you marked it viewed";
 
 /// Widths of the added and removed columns, wide enough for the largest
 /// count a row shows.
@@ -222,7 +228,8 @@ impl PullRequestDetail {
 
     /// A file: its type icon (in the chevron's column, so file and folder
     /// names line up), name, its added and removed lines, a badge when it
-    /// was added, removed or moved, and its viewed box.
+    /// was added, removed or moved, and its viewed box, with an accent dot
+    /// on its corner when the file changed since it was marked viewed.
     fn render_file_row(
         &self,
         base: Stateful<Div>,
@@ -239,6 +246,9 @@ impl PullRequestDetail {
         let columns = frame.columns;
         let name = self.file_tree().tree().node(row.node).name.clone();
         let is_viewed = self.file_review().is_viewed(loaded.filename());
+        let is_changed_since_viewed = self
+            .file_review()
+            .is_changed_since_viewed(loaded.filename());
         let counts = LineCounts {
             additions: loaded.file.additions,
             deletions: loaded.file.deletions,
@@ -285,12 +295,19 @@ impl PullRequestDetail {
         .child(
             div()
                 .id(("file-viewed", index))
+                .relative()
                 .flex_none()
                 .on_click(cx.listener(move |detail, _, _, cx| {
                     cx.stop_propagation();
                     detail.toggle_file_viewed(file, cx);
                 }))
-                .child(Checkbox::new(CheckState::from_bool(is_viewed))),
+                .child(Checkbox::new(CheckState::from_bool(is_viewed)))
+                // On the box's corner, so the row's columns stay where they are.
+                .when(is_changed_since_viewed, |viewed| {
+                    viewed
+                        .tooltip(TextTooltip::builder(CHANGED_SINCE_VIEWED_HINT))
+                        .child(render_changed_dot())
+                }),
         )
         .into_any_element()
     }
@@ -310,6 +327,20 @@ pub(super) fn render_file_icon(icon: FileIcon, is_viewed: bool) -> impl IntoElem
                 .size(px(FILE_ICON_SIZE))
                 .when(is_viewed, |icon| icon.opacity(VIEWED_ICON_OPACITY)),
         )
+}
+
+/// The accent dot on a file's viewed box saying the file changed since it
+/// was marked viewed, ringed in the panel color so it reads on the box.
+fn render_changed_dot() -> impl IntoElement {
+    div()
+        .absolute()
+        .top(px(-CHANGED_DOT_OVERHANG))
+        .right(px(-CHANGED_DOT_OVERHANG))
+        .size(px(CHANGED_DOT_SIZE))
+        .rounded_full()
+        .border_1()
+        .border_color(theme::panel())
+        .bg(theme::accent())
 }
 
 /// The checkbox state for a folder's viewed state.

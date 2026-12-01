@@ -3,6 +3,7 @@ use qd_github::{
     DownloadProgress, GitHubClient, GitHubError, MAX_LISTED_FILES, PullRequest, PullRequestFile,
 };
 
+use super::commit_check::CommitCheck;
 use super::file_set_update::FileSetUpdate;
 use super::load_progress::LoadProgress;
 use crate::shared_cache::SharedCache;
@@ -60,7 +61,8 @@ impl FileSource {
 
 /// The changed files of `pull_request`, asking GitHub as little as possible:
 ///
-/// 1. Files cached for the pull request's current `updated_at`: no request.
+/// 1. Files cached for the pull request's current `updated_at`: no request,
+///    unless `commit_check` is [`CommitCheck::Always`].
 /// 2. Otherwise one request for its head and base commits, conditional on the
 ///    tag of the last such answer (free when unchanged). Unchanged commits
 ///    keep the cached files: a comment or review moved `updated_at`.
@@ -81,14 +83,21 @@ pub fn fetch_changed_files(
     client: Result<GitHubClient, String>,
     cache: &SharedCache,
     pull_request: &PullRequest,
+    commit_check: CommitCheck,
     on_progress: &mut dyn FnMut(LoadProgress),
 ) -> Result<FileSnapshot> {
-    let first = fetch_once(client.clone(), cache, pull_request, on_progress);
+    let first = fetch_once(
+        client.clone(),
+        cache,
+        pull_request,
+        commit_check,
+        on_progress,
+    );
     if first
         .as_ref()
         .is_err_and(anyhow::Error::is::<RevisionChanged>)
     {
-        fetch_once(client, cache, pull_request, on_progress)
+        fetch_once(client, cache, pull_request, commit_check, on_progress)
     } else {
         first
     }
@@ -109,18 +118,19 @@ fn fetch_once(
     client: Result<GitHubClient, String>,
     cache: &SharedCache,
     pull_request: &PullRequest,
+    commit_check: CommitCheck,
     on_progress: &mut dyn FnMut(LoadProgress),
 ) -> Result<FileSnapshot> {
-    // Step 1: a set confirmed for this version needs no request.
+    // Step 1: a set confirmed for this version needs no request, unless the commits are asked for anyway.
     let cached = cache.lock().file_set(pull_request.id)?;
-    let cached = match cached {
-        Some(set) if set.is_current_for(pull_request) => {
+    let cached = match (cached, commit_check) {
+        (Some(set), CommitCheck::WhenUpdated) if set.is_current_for(pull_request) => {
             return Ok(FileSnapshot {
                 files: set.files,
                 revision: set.revision.commits,
             });
         }
-        other => other,
+        (other, CommitCheck::WhenUpdated | CommitCheck::Always) => other,
     };
 
     // Step 2: ask for the commits, free when nothing changed since the tag.

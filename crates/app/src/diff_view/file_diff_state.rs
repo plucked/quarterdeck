@@ -5,4 +5,7 @@ pub struct FileDiffState {
     pub is_collapsed: bool,
     /// The user marked the file as viewed at its current patch.
     pub is_viewed: bool,
+    /// The user marked the file as viewed at an earlier patch: it changed
+    /// since, so it is not viewed and its header says so.
+    pub is_changed_since_viewed: bool,
 }

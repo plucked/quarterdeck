@@ -2,8 +2,9 @@ use std::time::Duration;
 
 use super::send_outcome::SendOutcome;
 
-/// How long to wait after throttling when GitHub did not say.
-const DEFAULT_THROTTLE_WAIT: Duration = Duration::from_secs(60);
+/// How long to wait after throttling when GitHub did not say (its secondary
+/// rate limit asks for at least a minute); also the queue refresh's hold.
+pub const DEFAULT_THROTTLE_WAIT: Duration = Duration::from_secs(60);
 /// The most throttled attempts in a row before a chunk is given up.
 pub const MAX_THROTTLED_ATTEMPTS: u32 = 5;
 

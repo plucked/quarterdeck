@@ -17,6 +17,7 @@ use super::batch_progress::BatchProgress;
 use super::brief_handlers::detail_brief_handlers;
 use super::brief_pane::BriefPane;
 use super::changed_files::ChangedFiles;
+use super::commit_check::CommitCheck;
 use super::context_loads::ContextLoads;
 use super::detail_event::DetailEvent;
 use super::detail_row_list::DetailRowList;
@@ -27,8 +28,12 @@ use super::file_tree_state::FileTreeState;
 use super::load_progress::LoadProgress;
 use super::loaded_file::LoadedFile;
 use super::parsed_description::ParsedDescription;
+use super::recheck_facts::RecheckFacts;
+use super::recheck_failure::RecheckFailure;
+use super::recheck_status::RecheckStatus;
 use super::review_pane::ReviewPane;
 use super::review_target::ReviewTarget;
+use super::revision_recheck::RevisionRecheck;
 use super::scroll_anchor::ScrollAnchor;
 use super::show_change::ShowChange;
 use super::smart_filter_state::SmartFilterState;
@@ -127,6 +132,9 @@ pub struct PullRequestDetail {
     deferred_reload: Option<PullRequest>,
     layer_refresh: Option<LayerRefresh>,
     pub(super) layer_refresh_error: Option<SharedString>,
+    /// Whether a refresh's re-check of the shown commits waits for a load or
+    /// an editor, or stopped because GitHub said the pull request is gone.
+    recheck_status: RecheckStatus,
     background_panels: HashMap<u64, ActionPanel>,
     /// The selected detail mode, AI-written briefs and the run in flight.
     pub(super) brief: BriefPane,
@@ -233,6 +241,7 @@ impl PullRequestDetail {
             deferred_reload: None,
             layer_refresh: None,
             layer_refresh_error: None,
+            recheck_status: RecheckStatus::Ready,
             background_panels: HashMap::new(),
             brief: BriefPane::new(detail_brief_handlers(cx)),
             shown_head_sha: None,
@@ -525,6 +534,7 @@ impl PullRequestDetail {
         self.layer_refresh = None;
         self.deferred_reload = None;
         let Some(pull_request) = pull_request else {
+            self.recheck_status = RecheckStatus::Ready;
             self.focus_drawer.reset_contents();
             self.viewed_undo.clear();
             self.switch_action_panel(None);
@@ -571,6 +581,8 @@ impl PullRequestDetail {
                 cx.notify();
             }
             ShowChange::NewVersion { is_other_stack } => {
+                // A newer version of it exists, so a 404/410 seen before no longer stops re-checks.
+                self.recheck_status = self.recheck_status.after_success();
                 if self.review.editor.is_some() {
                     self.deferred_reload = Some(pull_request);
                     return;
@@ -578,7 +590,7 @@ impl PullRequestDetail {
                 if !is_other_stack {
                     match (&self.target, &self.changed_files) {
                         (ReviewTarget::Layer, Some(ChangedFiles::Loaded(_))) => {
-                            self.check_layer_refresh(pull_request, cx);
+                            self.check_layer_refresh(pull_request, CommitCheck::WhenUpdated, cx);
                             return;
                         }
                         (
@@ -601,7 +613,9 @@ impl PullRequestDetail {
                 self.show_new_version(pull_request, cx);
             }
             ShowChange::OtherPullRequest { is_other_stack } => {
-                // Another pull request starts with no action panel and its summary at the top.
+                // Another pull request starts with no action panel and its summary at the top;
+                // a re-check waiting for the previous one is dropped, and it may be asked again.
+                self.recheck_status = RecheckStatus::Ready;
                 self.pending_scroll = restore;
                 self.switch_action_panel(Some(pull_request.id));
                 self.summary_scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -613,16 +627,27 @@ impl PullRequestDetail {
         }
     }
 
-    /// Verifies the refreshed layer in the background while the reader keeps using its diff.
-    fn check_layer_refresh(&mut self, pull_request: PullRequest, cx: &mut Context<Self>) {
+    /// Verifies the layer's commits in the background while the reader keeps
+    /// using its diff: for a refreshed `pull_request` (a newer `updated_at`,
+    /// `CommitCheck::WhenUpdated`) or the shown one again (a queue refresh's
+    /// re-check, `CommitCheck::Always`). New commits reload the files, which
+    /// rebuilds the viewed marks; the same commits change nothing on screen
+    /// for a re-check.
+    fn check_layer_refresh(
+        &mut self,
+        pull_request: PullRequest,
+        commit_check: CommitCheck,
+        cx: &mut Context<Self>,
+    ) {
         let client = self.services.github.clone();
         let cache = self.services.cache.clone();
         let next = pull_request.clone();
         let task = cx.spawn(async move |detail, cx| {
+            // Ask for the commits off the main thread; new ones are fetched and cached here too.
             let revision = cx
                 .background_executor()
                 .spawn(async move {
-                    fetch_changed_files(client, &cache, &next, &mut |_| {})
+                    fetch_changed_files(client, &cache, &next, commit_check, &mut |_| {})
                         .map(|snapshot| snapshot.revision)
                 })
                 .await;
@@ -632,30 +657,61 @@ impl PullRequestDetail {
                         return;
                     };
                     let next = pending.pull_request;
-                    // A new range owns its comparison, and an open editor defers the refresh.
-                    if detail.target != ReviewTarget::Layer || detail.review.editor.is_some() {
-                        detail.show(Some(next), None, cx);
-                        return;
+                    // A new range owns its comparison, and an open editor defers the
+                    // refresh; a re-check only waits for the editor to close and asks again.
+                    let is_layer = detail.target == ReviewTarget::Layer;
+                    let is_editing = detail.review.editor.is_some();
+                    match commit_check {
+                        CommitCheck::Always if is_editing => {
+                            detail.recheck_status = RecheckStatus::Waiting;
+                            return;
+                        }
+                        CommitCheck::Always if !is_layer => return,
+                        CommitCheck::WhenUpdated if !is_layer || is_editing => {
+                            detail.show(Some(next), None, cx);
+                            return;
+                        }
+                        CommitCheck::Always | CommitCheck::WhenUpdated => {}
                     }
                     let revision = match revision {
-                        Ok(revision) => revision,
+                        Ok(revision) => {
+                            // GitHub answered: a 404/410 seen before no longer stops re-checks.
+                            detail.recheck_status = detail.recheck_status.after_success();
+                            revision
+                        }
                         Err(error) => {
-                            // Keep the last confirmed version. The next refresh will retry it.
+                            // Keep the last confirmed version. The next refresh retries it,
+                            // unless GitHub said the pull request is gone.
+                            detail.recheck_status = detail
+                                .recheck_status
+                                .after_failure(RecheckFailure::of(&error));
                             detail.layer_refresh_error = Some(format!("{error:#}").into());
                             cx.notify();
                             return;
                         }
                     };
-                    if detail.shown_head_sha.as_ref() == Some(&revision.head_sha)
-                        && detail.shown_base_sha.as_ref() == Some(&revision.base_sha)
-                    {
-                        detail.update_metadata(next, cx);
-                        detail.follow_checks(cx);
-                        detail.load_github_review(cx);
-                        cx.notify();
-                    } else {
+                    // The same commits keep the diff; new ones reload it where the reader is.
+                    let is_shown_revision = detail.shown_head_sha.as_ref()
+                        == Some(&revision.head_sha)
+                        && detail.shown_base_sha.as_ref() == Some(&revision.base_sha);
+                    if !is_shown_revision {
                         detail.pending_scroll = Some(detail.scroll_position());
                         detail.show_new_version(next, cx);
+                        return;
+                    }
+                    match commit_check {
+                        CommitCheck::WhenUpdated => {
+                            detail.update_metadata(next, cx);
+                            detail.follow_checks(cx);
+                            detail.load_github_review(cx);
+                            cx.notify();
+                        }
+                        // Nothing changed: only a failure the last check showed goes away.
+                        CommitCheck::Always => {
+                            if detail.layer_refresh_error.take().is_some() {
+                                cx.notify();
+                            }
+                        }
                     }
                 })
                 .ok();
@@ -666,9 +722,59 @@ impl PullRequestDetail {
         });
     }
 
+    /// Asks GitHub, conditionally, whether the shown pull request's commits
+    /// moved, as every queue refresh does (`RefreshFollowUp`): its
+    /// `updated_at` comes from a search index that can lag behind a push.
+    /// New commits reload the files; unchanged ones change nothing. Waits
+    /// for a load or an open comment editor to end first.
+    pub(crate) fn recheck_shown_revision(&mut self, cx: &mut Context<Self>) {
+        match self.decide_revision_recheck() {
+            RevisionRecheck::NotApplicable | RevisionRecheck::AlreadyAsking => {}
+            RevisionRecheck::Waiting => self.recheck_status = RecheckStatus::Waiting,
+            RevisionRecheck::Now => {
+                self.recheck_status = RecheckStatus::Ready;
+                if let Some(pull_request) = self.pull_request.clone() {
+                    self.check_layer_refresh(pull_request, CommitCheck::Always, cx);
+                }
+            }
+        }
+    }
+
+    /// What a re-check of the shown commits does now, by
+    /// `RevisionRecheck::decide` on what shows and what is in flight.
+    fn decide_revision_recheck(&self) -> RevisionRecheck {
+        RevisionRecheck::decide(&RecheckFacts {
+            target: self.pull_request.as_ref().map(|_| &self.target),
+            files: self.changed_files.as_ref(),
+            is_checking: self.layer_refresh.is_some(),
+            is_editing: self.review.editor.is_some(),
+            is_gone: self.recheck_status == RecheckStatus::Gone,
+        })
+    }
+
+    /// Runs a re-check that waited for the files to load.
+    pub(super) fn run_waiting_recheck(&mut self, cx: &mut Context<Self>) {
+        if self.take_waiting_recheck() {
+            self.recheck_shown_revision(cx);
+        }
+    }
+
+    /// Whether a re-check was waiting; it waits no longer.
+    fn take_waiting_recheck(&mut self) -> bool {
+        let is_waiting = self.recheck_status == RecheckStatus::Waiting;
+        if is_waiting {
+            self.recheck_status = RecheckStatus::Ready;
+        }
+        is_waiting
+    }
+
     pub(super) fn resume_deferred_reload(&mut self, cx: &mut Context<Self>) {
+        // A deferred newer version asks GitHub itself; else a waiting re-check runs now.
+        let is_recheck_waiting = self.take_waiting_recheck();
         if let Some(pr) = self.deferred_reload.take() {
             self.show(Some(pr), None, cx);
+        } else if is_recheck_waiting {
+            self.recheck_shown_revision(cx);
         }
         // A stack update can also have arrived while the editor held its range.
         self.retarget(cx);
@@ -1038,6 +1144,149 @@ mod refresh_tests {
         detail.update(cx, |detail, _| {
             assert_eq!(detail.shown_base_sha.as_deref(), Some("new-base"));
             assert!(!Arc::ptr_eq(&detail.loaded_files()[0].diff, &diff));
+        });
+    }
+
+    /// Caches `pull_request`'s one file as current for its `updated_at`.
+    fn cache_current_files(cache: &SharedCache, pull_request: &PullRequest) {
+        use qd_cache::{FileSetRevision, PullRequestListKey};
+        use qd_github::{PullRequestFile, PullRequestRevision};
+
+        let file = PullRequestFile {
+            filename: "src/widgets/gadget.rs".into(),
+            previous_filename: None,
+            status: "added".into(),
+            additions: 1,
+            deletions: 0,
+            patch: Some("@@ -0,0 +1 @@\n+hello".into()),
+            sha: None,
+        };
+        let revision = FileSetRevision {
+            commits: PullRequestRevision {
+                head_sha: "head".into(),
+                base_sha: "base".into(),
+            },
+            etag: None,
+        };
+        cache
+            .lock()
+            .replace_list(
+                PullRequestListKey::AUTHORED,
+                std::slice::from_ref(pull_request),
+            )
+            .unwrap();
+        cache
+            .lock()
+            .put_files(pull_request, &[file], &revision)
+            .unwrap();
+    }
+
+    /// A refresh's re-check asks GitHub for the commits although the cache
+    /// is current for the shown `updated_at` (a restored selection loads
+    /// from it without a request); offline, asking fails and the diff stays.
+    #[gpui::test]
+    fn a_recheck_asks_although_the_cache_is_current(cx: &mut gpui::TestAppContext) {
+        // A review loaded from the cache, without asking: no failure shows.
+        let directory = tempfile::tempdir().unwrap();
+        let (detail, cache) = cached_detail(cx, directory.path());
+        let shown = pull_request(1, "t1");
+        cache_current_files(&cache, &shown);
+        detail.update(cx, |detail, cx| detail.show(Some(shown.clone()), None, cx));
+        cx.run_until_parked();
+        let diff = detail.update(cx, |detail, _| {
+            assert!(detail.layer_refresh_error.is_none());
+            detail.loaded_files()[0].diff.clone()
+        });
+
+        // The re-check reaches the client (offline here) and keeps the diff.
+        detail.update(cx, |detail, cx| {
+            detail.recheck_shown_revision(cx);
+            assert!(detail.layer_refresh.is_some());
+        });
+        cx.run_until_parked();
+        detail.update(cx, |detail, _| {
+            assert!(detail.layer_refresh_error.is_some());
+            assert_eq!(detail.shown_head_sha.as_deref(), Some("head"));
+            assert!(Arc::ptr_eq(&detail.loaded_files()[0].diff, &diff));
+        });
+    }
+
+    /// A re-check asked for while the files load, or while a comment is
+    /// being written, waits and runs once that ends.
+    #[gpui::test]
+    fn a_recheck_waits_for_the_load_and_the_editor(cx: &mut gpui::TestAppContext) {
+        // Asked during the load: it waits, then asks once the files are in.
+        let directory = tempfile::tempdir().unwrap();
+        let (detail, cache) = cached_detail(cx, directory.path());
+        let shown = pull_request(1, "t1");
+        cache_current_files(&cache, &shown);
+        detail.update(cx, |detail, cx| {
+            detail.show(Some(shown.clone()), None, cx);
+            detail.recheck_shown_revision(cx);
+            assert_eq!(detail.recheck_status, RecheckStatus::Waiting);
+            assert!(detail.layer_refresh.is_none());
+        });
+        cx.run_until_parked();
+        detail.update(cx, |detail, _| {
+            assert_eq!(detail.recheck_status, RecheckStatus::Ready);
+            assert!(detail.layer_refresh_error.is_some());
+        });
+
+        // Asked while a comment is being written: it waits for the editor to close.
+        detail.update(cx, |detail, cx| {
+            detail.layer_refresh_error = None;
+            let text = cx.new(|cx| TextArea::new("", cx));
+            detail.review.editor = Some(CommentEditor {
+                target: EditorTarget::Reply {
+                    path: "src/widgets/gadget.rs".into(),
+                    thread_id: "thread".into(),
+                },
+                _subscription: cx.subscribe(&text, |_, _, _: &TextAreaEvent, _| {}),
+                suggestion_source: None,
+                text,
+            });
+            detail.recheck_shown_revision(cx);
+            assert_eq!(detail.recheck_status, RecheckStatus::Waiting);
+            assert!(detail.layer_refresh.is_none());
+            detail.review.editor = None;
+            detail.resume_deferred_reload(cx);
+            assert_eq!(detail.recheck_status, RecheckStatus::Ready);
+            assert!(detail.layer_refresh.is_some());
+        });
+        cx.run_until_parked();
+        detail.update(cx, |detail, _| {
+            assert!(detail.layer_refresh_error.is_some());
+        });
+    }
+
+    /// Nothing shown, or a combined range (its stack follows its commits),
+    /// asks nothing.
+    #[gpui::test]
+    fn a_recheck_without_a_layer_asks_nothing(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (detail, cache) = cached_detail(cx, directory.path());
+        detail.update(cx, |detail, cx| {
+            detail.recheck_shown_revision(cx);
+            assert!(detail.layer_refresh.is_none());
+            assert_eq!(detail.recheck_status, RecheckStatus::Ready);
+        });
+
+        // A combined range over an inferred path, loaded from the cache.
+        let leaf = pull_request(4, "t1");
+        cache
+            .lock()
+            .put_compare_files(&leaf.repo, "base", "head-4", &[])
+            .unwrap();
+        detail.update(cx, |detail, cx| {
+            detail.prepare_combined_stack_review(cx);
+            detail.show_queue_selection(Some(leaf), None, Some(vec![layer(1), layer(4)]), cx);
+        });
+        cx.run_until_parked();
+        detail.update(cx, |detail, cx| {
+            assert!(matches!(detail.target, ReviewTarget::Combined(_)));
+            detail.recheck_shown_revision(cx);
+            assert!(detail.layer_refresh.is_none());
+            assert_eq!(detail.recheck_status, RecheckStatus::Ready);
         });
     }
 

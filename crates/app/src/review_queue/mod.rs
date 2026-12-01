@@ -25,6 +25,11 @@
 //! - `refresh_schedule.rs`: `RefreshSchedule`, when the queue refreshes on its own.
 //! - `activation_refresh.rs`: `ActivationRefresh`, whether a window activation refreshes.
 //! - `selection_after_refresh.rs`: decides what stays selected when the queue is replaced.
+//! - `refresh_follow_up.rs`: `RefreshFollowUp`, what a finished refresh asks GitHub next: the listed stacks, the shown pull request's commits, both or nothing.
+//! - `refresh_throttle.rs`: `RefreshThrottle`, whether GitHub throttled a refresh and how long the schedule holds back.
+//! - `refreshed_version.rs`: `RefreshedVersion`, whether the running refresh brought the selection a newer `updated_at`.
+//! - `github_access.rs`: `GitHubAccess`, whether GitHub may be asked now (a client, not throttled).
+//! - `refresh_outcome.rs`: `RefreshOutcome`, whether a refresh succeeded.
 //! - `selection_restore.rs`: decides how a selection saved before a relaunch is restored.
 //! - `startup_selection.rs`: chooses the first Mine stack or standalone PR when launch has no selection.
 //! - `restore_phase.rs`: `RestorePhase`, which queue a saved selection is matched against.
@@ -51,6 +56,7 @@ mod chip_marks;
 mod collapsed_groups;
 mod fetch_queue_lists;
 mod focus_mode_toggle;
+mod github_access;
 mod hidden_branches;
 mod layer_opening;
 mod open_filter_chips;
@@ -70,8 +76,12 @@ mod queue_row;
 mod queue_selection;
 mod queue_stacks;
 mod queue_trees;
+mod refresh_follow_up;
+mod refresh_outcome;
 mod refresh_schedule;
 mod refresh_status;
+mod refresh_throttle;
+mod refreshed_version;
 mod repo_group;
 mod restore_phase;
 mod review_queue;

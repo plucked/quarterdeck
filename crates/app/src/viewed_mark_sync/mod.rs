@@ -20,5 +20,6 @@ mod viewed_mark_request;
 mod viewed_mark_sync;
 
 pub use marked_pull_request::MarkedPullRequest;
+pub use send_decision::DEFAULT_THROTTLE_WAIT;
 pub use viewed_mark_request::ViewedMarkRequest;
 pub use viewed_mark_sync::ViewedMarkSync;

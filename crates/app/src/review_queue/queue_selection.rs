@@ -105,6 +105,11 @@ impl ReviewQueue {
         restore: Option<DetailScrollPosition>,
         cx: &mut Context<Self>,
     ) {
+        // Another pull request has had nothing asked for in the running refresh.
+        self.refreshed_version = self.refreshed_version.after_selecting(
+            self.selected.as_ref().map(|selected| selected.id),
+            pull_request.as_ref().map(|pull_request| pull_request.id),
+        );
         self.selected.clone_from(&pull_request);
         self.selection_origin = origin;
         let path = pull_request

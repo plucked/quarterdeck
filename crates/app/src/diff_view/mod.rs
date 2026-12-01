@@ -8,6 +8,7 @@
 //!
 //! Files:
 //! - `file_header_rendering.rs`: a file's header row, the top of its card.
+//! - `file_header_path.rs`: `FileHeaderPath`, the header's path and tree button, sized so the file name gives way last.
 //! - `tree_locate_button.rs`: `TreeLocateButton`, the file header's icon button showing the file in the file tree.
 //! - `file_status_badge.rs`: the letter badge for a file's status (added, removed, renamed…).
 //! - `unified_rendering.rs`: one unified diff row.
@@ -43,6 +44,7 @@ mod diff_summary;
 mod diff_summary_bar;
 mod file_card_rendering;
 mod file_diff_state;
+mod file_header_path;
 mod file_header_rendering;
 mod file_note;
 mod file_note_rendering;

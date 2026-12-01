@@ -1,6 +1,7 @@
 //! End-to-end interaction tests for the pull request detail pane.
 
 pub(super) mod cached_review;
+mod changed_since_viewed;
 mod diff_find;
 mod focus_mode;
 mod header;

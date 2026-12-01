@@ -8,6 +8,7 @@ use qd_github::{GitHubClient, PullRequest};
 
 use super::brief_key::BriefKey;
 use super::changed_files::ChangedFiles;
+use super::commit_check::CommitCheck;
 use super::context_loads::ContextLoads;
 use super::fetch_changed_files::{FileSnapshot, fetch_changed_files};
 use super::fetch_combined_files::fetch_combined_files;
@@ -141,6 +142,8 @@ impl PullRequestDetail {
                     detail.resume_guided_review(cx);
                     detail.highlight_syntax(cx);
                     detail.load_github_review(cx);
+                    // A refresh's re-check that waited for these files asks now.
+                    detail.run_waiting_recheck(cx);
                     cx.notify();
                 })
                 .ok();
@@ -204,9 +207,13 @@ fn fetch_target_files(
     report: &dyn Fn(LoadProgress),
 ) -> anyhow::Result<FileSnapshot> {
     match target {
-        ReviewTarget::Layer | ReviewTarget::AwaitingStack => {
-            fetch_changed_files(client, cache, pull_request, &mut |step| report(step))
-        }
+        ReviewTarget::Layer | ReviewTarget::AwaitingStack => fetch_changed_files(
+            client,
+            cache,
+            pull_request,
+            CommitCheck::WhenUpdated,
+            &mut |step| report(step),
+        ),
         ReviewTarget::Combined(range) => {
             let mut reported_bytes = 0;
             fetch_combined_files(client, cache, range, &mut |download| {

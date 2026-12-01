@@ -7,6 +7,7 @@ use qd_github::{
 };
 
 use super::queue_lists::QueueLists;
+use super::refresh_throttle::RefreshThrottle;
 use crate::shared_cache::SharedCache;
 
 /// What GraphQL tells of a listed pull request that the search and issues
@@ -40,9 +41,8 @@ pub struct FetchedOthers {
     /// Why others' pull requests could not be read, when they could not
     /// (the repositories that failed keep the last known ones).
     pub error: Option<String>,
-    /// How long to wait before asking GitHub again (a used-up budget or a
-    /// `retry-after`), when known.
-    pub retry_after: Option<Duration>,
+    /// Whether GitHub throttled the fetch, and the wait it named.
+    pub throttle: RefreshThrottle,
 }
 
 /// What a refresh starts from besides the client: the watched repositories
@@ -213,7 +213,7 @@ fn fetch_others(
         pull_requests: Vec::new(),
         synced_until: HashMap::new(),
         error: None,
-        retry_after: None,
+        throttle: RefreshThrottle::NotThrottled,
     };
     if watched.is_empty() {
         return fetched;
@@ -225,7 +225,7 @@ fn fetch_others(
         Err(error) => {
             fetched.pull_requests = known.to_vec();
             fetched.synced_until.clone_from(synced_until);
-            fetched.retry_after = error.retry_after();
+            fetched.throttle = RefreshThrottle::of(&error);
             fetched.error = Some(format!("{error:#}"));
             return fetched;
         }
@@ -248,7 +248,7 @@ fn fetch_others(
             }
             Some(Err(error)) => {
                 is_throttled = error.is_throttled();
-                fetched.retry_after = fetched.retry_after.or(error.retry_after());
+                fetched.throttle = fetched.throttle.or(RefreshThrottle::of(&error));
                 fetched
                     .error
                     .get_or_insert_with(|| format!("{}: {error:#}", repo.full_name()));

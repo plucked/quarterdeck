@@ -19,6 +19,15 @@ impl PatchFingerprint {
         Self::at_revision(file, None)
     }
 
+    /// Whether `file`'s fingerprint at a revision includes that revision's
+    /// head and base commits: a file with neither a patch nor a blob SHA (a
+    /// pure rename or mode change read from a whole diff) cannot be told
+    /// apart otherwise, so every new revision changes its fingerprint even
+    /// when the file did not change.
+    pub fn is_revision_scoped(file: &PullRequestFile) -> bool {
+        file.patch.is_none() && file.sha.is_none()
+    }
+
     /// A patchless, unidentified blob can only be matched within its original revision.
     pub fn at_revision(
         file: &PullRequestFile,
@@ -41,7 +50,7 @@ impl PatchFingerprint {
                 .map(|s| s.as_bytes())
                 .chain(
                     revision
-                        .filter(|_| file.patch.is_none() && file.sha.is_none())
+                        .filter(|_| Self::is_revision_scoped(file))
                         .into_iter()
                         .flat_map(|r| [r.head_sha.as_bytes(), r.base_sha.as_bytes()]),
                 ),
@@ -69,6 +78,33 @@ impl PatchFingerprint {
 mod tests {
     use super::*;
     use crate::sample_pull_requests::sample_file;
+
+    /// Only a file with neither a patch nor a blob SHA is fingerprinted
+    /// with its revision, and only it changes with a new one.
+    #[test]
+    fn only_unidentified_patchless_files_are_revision_scoped() {
+        let revision = |head: &str| qd_github::PullRequestRevision {
+            head_sha: head.into(),
+            base_sha: "base".into(),
+        };
+        let renamed = PullRequestFile {
+            patch: None,
+            sha: None,
+            previous_filename: Some("old.rs".into()),
+            ..sample_file("a.rs")
+        };
+        assert!(PatchFingerprint::is_revision_scoped(&renamed));
+        assert_ne!(
+            PatchFingerprint::at_revision(&renamed, Some(&revision("one"))),
+            PatchFingerprint::at_revision(&renamed, Some(&revision("two")))
+        );
+        let patched = file("+a");
+        assert!(!PatchFingerprint::is_revision_scoped(&patched));
+        assert_eq!(
+            PatchFingerprint::at_revision(&patched, Some(&revision("one"))),
+            PatchFingerprint::at_revision(&patched, Some(&revision("two")))
+        );
+    }
 
     /// A file whose patch is `patch`.
     fn file(patch: &str) -> PullRequestFile {

@@ -2,7 +2,7 @@
 //! the row is too narrow, shortening the directory from its start instead.
 
 use gpui::{
-    App, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window, canvas, div,
+    App, ElementId, FontWeight, IntoElement, Pixels, RenderOnce, SharedString, Window, canvas, div,
     prelude::*,
 };
 
@@ -47,6 +47,23 @@ impl FilePathLabel {
     pub fn renamed_from(mut self, previous: impl Into<SharedString>) -> Self {
         self.renamed_from = Some(previous.into());
         self
+    }
+}
+
+impl FilePathLabel {
+    /// How wide the file name is drawn in the current text style, as the
+    /// label draws it (one line, medium weight): the room a row keeps for
+    /// it, so the name gives way last (the diff file header).
+    pub fn name_width(&self, window: &Window) -> Pixels {
+        let name = one_line_text(FilePathParts::of(&self.path).name());
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let mut run = style.to_run(name.len());
+        run.font.weight = FontWeight::MEDIUM;
+        window
+            .text_system()
+            .shape_line(name, font_size, &[run], None)
+            .width
     }
 }
 

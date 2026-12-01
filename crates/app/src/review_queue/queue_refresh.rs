@@ -1,7 +1,7 @@
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{Context, Window};
-use qd_github::{GitHubClient, GitHubError};
+use qd_github::GitHubClient;
 
 use super::ReviewQueue;
 use super::activation_refresh::ActivationRefresh;
@@ -9,13 +9,19 @@ use super::fetch_queue_lists::{
     FetchedOthers, OwnLists, RefreshInput, fetch_and_cache_others, fetch_own_lists, fill_stacks,
     known_details,
 };
+use super::github_access::GitHubAccess;
 use super::hidden_branches::without_hidden_branches;
 use super::queue_lists::QueueLists;
+use super::refresh_follow_up::RefreshFollowUp;
+use super::refresh_outcome::RefreshOutcome;
 use super::refresh_status::RefreshStatus;
+use super::refresh_throttle::RefreshThrottle;
+use super::refreshed_version::RefreshedVersion;
 use super::restore_phase::RestorePhase;
 use super::selection_after_refresh::SelectionAfterRefresh;
 use super::selection_origin::SelectionOrigin;
 use crate::app_settings::AppSettings;
+use crate::pull_request_detail::PullRequestDetail;
 
 impl ReviewQueue {
     /// Fetches the lists and the stacks of their pull requests from GitHub,
@@ -41,6 +47,8 @@ impl ReviewQueue {
         let ttl = AppSettings::cache_ttl(cx).duration();
         let mut input = self.refresh_input();
 
+        // Nothing has asked GitHub for the shown commits in this refresh yet.
+        self.refreshed_version = RefreshedVersion::Unchanged;
         self.refresh_status = RefreshStatus::Refreshing;
         cx.notify();
         self.refresh_task = Some(cx.spawn(async move |queue, cx| {
@@ -58,7 +66,9 @@ impl ReviewQueue {
                 Ok(own) => own,
                 Err(error) => {
                     queue
-                        .update(cx, |queue, cx| queue.finish_refresh(Some(&error), None, cx))
+                        .update(cx, |queue, cx| {
+                            queue.finish_refresh(Some(&error), RefreshThrottle::NotThrottled, cx);
+                        })
                         .ok();
                     return;
                 }
@@ -81,7 +91,9 @@ impl ReviewQueue {
             queue
                 .update(cx, |queue, cx| match others {
                     Ok(others) => queue.show_others(others, cx),
-                    Err(error) => queue.finish_refresh(Some(&error), None, cx),
+                    Err(error) => {
+                        queue.finish_refresh(Some(&error), RefreshThrottle::NotThrottled, cx);
+                    }
                 })
                 .ok();
         }));
@@ -143,41 +155,57 @@ impl ReviewQueue {
             others: others.pull_requests,
         };
         self.replace_lists(lists, cx);
-        self.finish_refresh(None, others.retry_after, cx);
+        self.finish_refresh(None, others.throttle, cx);
     }
 
     /// Ends a refresh: says why it failed (`failure`), holds the next one
-    /// back while GitHub refuses requests (`retry_after`, or the failure's:
-    /// until a used-up budget refills or as long as GitHub asked), then
-    /// runs a refresh asked for meanwhile or arms the timed one.
+    /// back while GitHub refuses requests (`throttle`, or the failure's:
+    /// until a used-up budget refills, as long as GitHub asked, or a minute
+    /// when it did not say), asks what `RefreshFollowUp` says, then runs a
+    /// refresh asked for meanwhile or arms the timed one.
     fn finish_refresh(
         &mut self,
         failure: Option<&anyhow::Error>,
-        retry_after: Option<Duration>,
+        throttle: RefreshThrottle,
         cx: &mut Context<Self>,
     ) {
-        // The outcome; a successful one checks the listed stacks with GitHub.
-        if let Some(error) = failure {
+        // The outcome, and the selection it settles.
+        let outcome = if let Some(error) = failure {
             self.refresh_status = RefreshStatus::Failed(format!("{error:#}").into());
             self.restore_selection(RestorePhase::Unavailable, cx);
             self.select_startup_default(RestorePhase::Unavailable, cx);
+            RefreshOutcome::Failed
         } else {
             self.refresh_status = RefreshStatus::Idle;
             self.restore_selection(RestorePhase::Refreshed, cx);
             self.select_startup_default(RestorePhase::Refreshed, cx);
-            self.refresh_stacks(cx);
-        }
+            RefreshOutcome::Succeeded
+        };
 
         // Record when it finished, and how long GitHub refuses requests.
         let now = Instant::now();
         self.refresh_schedule.record_finished(now);
-        let retry_after = retry_after.or_else(|| {
-            failure
-                .and_then(|error| error.downcast_ref::<GitHubError>())
-                .and_then(GitHubError::retry_after)
-        });
-        if let Some(wait) = retry_after {
+        let throttle =
+            throttle.or(failure.map_or(RefreshThrottle::NotThrottled, RefreshThrottle::of_failure));
+        if let Some(wait) = throttle.hold() {
             self.refresh_schedule.hold_until(now + wait);
+        }
+
+        // What to ask next: never while GitHub asks to wait, which would only fail.
+        let follow_up = RefreshFollowUp::decide(
+            GitHubAccess::at(&self.services.github, &self.refresh_schedule, now),
+            outcome,
+            self.selected.as_ref().map(|_| self.selection_origin),
+            self.refreshed_version,
+        );
+        match follow_up {
+            RefreshFollowUp::Nothing => {}
+            RefreshFollowUp::Stacks => self.refresh_stacks(cx),
+            RefreshFollowUp::StacksAndShownRevision => {
+                self.refresh_stacks(cx);
+                self.detail()
+                    .update(cx, PullRequestDetail::recheck_shown_revision);
+            }
         }
 
         // A refresh asked for meanwhile runs now, unless GitHub refuses requests: then the timer runs it.
@@ -262,6 +290,10 @@ impl ReviewQueue {
             }
             SelectionAfterRefresh::Unchanged => self.sync_review_path(cx),
             SelectionAfterRefresh::Refreshed(pull_request) => {
+                // A newer `updated_at` makes the detail ask for the commits itself.
+                self.refreshed_version = self
+                    .refreshed_version
+                    .after_listing(self.selected.as_ref(), pull_request);
                 let pull_request = pull_request.clone();
                 self.set_selected(Some(pull_request), SelectionOrigin::Listed, None, cx);
             }
