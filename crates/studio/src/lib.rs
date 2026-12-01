@@ -42,6 +42,8 @@
 //! - `studio_request_file.rs`: `StudioRequestFile`, one changed file of it.
 //! - `file_listing.rs`: `FileListing`, a file's diff or why it is left out.
 //! - `studio_prompt.rs`: the agent's user message, with numbered diffs.
+//! - `numbered_listing.rs`: `numbered_listing`, a diff as `base head mark text` lines, the one form every agent sees.
+//! - `budgeted_listing.rs`: `BudgetedListing`, each file's numbered diff and whether the 300k-character prompt budget holds it (code, then documentation, then tooling).
 //! - `studio_prompt_message.rs`: `StudioPrompt`, that message and the lines it lists.
 //! - `workspace_diff.rs`: `WorkspaceDiff`, a changed file's numbered diff written to the workspace's `diffs/`.
 //! - `workspace_source.rs`: `WorkspaceSource`, the repository and head commit a review workspace checks out.
@@ -93,6 +95,7 @@ mod brief_mcp_record;
 mod brief_record;
 mod brief_run;
 mod brief_run_answer;
+mod budgeted_listing;
 mod callout_tone;
 mod change_scope;
 mod checked_studio;
@@ -120,6 +123,7 @@ mod mcp_run_format;
 mod message_style;
 mod new_process_folder;
 mod node_role;
+mod numbered_listing;
 mod output_lines;
 mod parse_studio;
 mod prepare_workspace;

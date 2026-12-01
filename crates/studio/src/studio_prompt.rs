@@ -1,8 +1,7 @@
 use std::fmt::Write as _;
 
-use qd_diff::{DiffLineKind, FileDiff};
-
 use super::anchor_targets::AnchorTargets;
+use super::budgeted_listing::BudgetedListing;
 use super::code_access::CodeAccess;
 use super::file_listing::FileListing;
 use super::prepare_workspace::{DIFF_FILE, HEAD_FOLDER};
@@ -11,42 +10,10 @@ use super::studio_prompt_message::StudioPrompt;
 use super::studio_request::StudioRequest;
 use super::workspace_diff::{DIFFS_FOLDER, WorkspaceDiff};
 
-/// The most diff text the prompt carries (about 75k tokens); files past it
-/// are listed by name only. With a workspace their numbered diffs are in
-/// `diffs/` and may be cited too.
-const MAX_LISTED_DIFF_CHARS: usize = 300_000;
 /// The most of one stack layer's description the prompt carries, and of
 /// all layers' together, so a long stack still leaves room for its diffs.
 const MAX_LAYER_DESCRIPTION_CHARS: usize = 3_000;
 const MAX_LAYER_DESCRIPTIONS_CHARS: usize = 60_000;
-
-/// Width of each line-number column in the listing.
-const LINE_NUMBER_WIDTH: usize = 6;
-
-/// How much a file's diff is worth to the brief when the budget forces a
-/// choice: the code first, then documentation, then tooling under
-/// dot-folders (`.github`, `.claude`), which tree order would put first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum ListingPriority {
-    Code,
-    Documentation,
-    Tooling,
-}
-
-impl ListingPriority {
-    /// The priority of the file at `path`.
-    fn of(path: &str) -> Self {
-        let is_tooling = path.split('/').any(|segment| segment.starts_with('.'));
-        let is_documentation = [".md", ".txt", ".rst", ".adoc"]
-            .iter()
-            .any(|extension| path.to_ascii_lowercase().ends_with(extension));
-        match (is_tooling, is_documentation) {
-            (true, _) => Self::Tooling,
-            (false, true) => Self::Documentation,
-            (false, false) => Self::Code,
-        }
-    }
-}
 
 /// Where a file's numbered diff goes: into the message, only into the
 /// workspace's `diffs/` (over the budget, but citable), or nowhere
@@ -67,12 +34,6 @@ impl ListingPlace {
             (false, false) => Self::Omitted,
         }
     }
-}
-
-/// A file's numbered diff, and whether the message's budget holds it.
-struct BudgetedListing {
-    listing: String,
-    is_listed: bool,
 }
 
 /// The user message for the agent: the pull request, its description
@@ -122,7 +83,7 @@ fn change_prompt(request: &StudioRequest, smart: bool) -> StudioPrompt {
     }
 
     // Every changed file, with why a diff is missing where it is.
-    write_changed_files(text, request);
+    write_changed_files(text, "Changed files", request);
 
     // Who reads the brief, which sets how much onboarding it gives.
     if !smart {
@@ -135,7 +96,7 @@ fn change_prompt(request: &StudioRequest, smart: bool) -> StudioPrompt {
     }
 
     // The numbered diffs the budget holds, then the closing request.
-    let listings = budget_listings(request);
+    let listings = BudgetedListing::for_request(request);
     write_diffs(&mut prompt, request, listings, has_workspace);
     let _ = writeln!(
         prompt.text,
@@ -149,10 +110,10 @@ fn change_prompt(request: &StudioRequest, smart: bool) -> StudioPrompt {
     prompt
 }
 
-/// Every changed file, with its status, rename and counts, and why its diff
-/// is missing where it is.
-fn write_changed_files(prompt: &mut String, request: &StudioRequest) {
-    let _ = writeln!(prompt, "## Changed files ({})\n", request.files.len());
+/// Every changed file under `## <heading> (N)`, with its status, rename and
+/// counts, and why its diff is missing where it is.
+pub(crate) fn write_changed_files(prompt: &mut String, heading: &str, request: &StudioRequest) {
+    let _ = writeln!(prompt, "## {heading} ({})\n", request.files.len());
     for file in &request.files {
         let renamed = file
             .previous_path
@@ -185,28 +146,6 @@ fn write_code_section(prompt: &mut String, smart: bool) {
         prompt,
         "\n## The code\n\nYour working folder holds the code: `{HEAD_FOLDER}/` is the repository after the change (at the pull request's head), and `{DIFF_FILE}` is the pull request's whole diff, generated and moved files included, which shows what each changed file was before. Use Read, Grep and Glob there to follow callers, types, tests and anything the diff leaves out; Git LFS files are pointers. Read what you need to explain the change, not the whole repository.\n\nAnchors cite the numbered diffs. Those that fit are listed below; every changed file's diff, listed or not, is in `{DIFFS_FOLDER}/<path>.diff` in the same numbered form (`{DIFFS_FOLDER}/src/lib.rs.diff` for `src/lib.rs`), and anchors may cite any of them. Do not explain only the listed files: a diff over the budget is often where the change happens.\n\nFor a large change (many files over the budget, or a stack of many layers), use subagents: start several Explore agents with the Agent tool at once, each reading one part (a group of layers, a directory, a mechanism) in `{HEAD_FOLDER}/` and `{DIFFS_FOLDER}/`, and ask each to report what that part does and why, with file paths and the numbered lines worth citing. Then write the brief yourself from their reports; they cannot write it. For a small change, read what you need yourself."
     );
-}
-
-/// Each file's numbered diff (`None` for a file without one), in the
-/// request's order, marked listed while the budget holds it: code first,
-/// then documentation, then tooling, each class in tree order.
-fn budget_listings(request: &StudioRequest) -> Vec<Option<BudgetedListing>> {
-    let mut by_priority: Vec<usize> = (0..request.files.len()).collect();
-    by_priority.sort_by_key(|&index| ListingPriority::of(&request.files[index].path));
-    let mut listings: Vec<Option<BudgetedListing>> = request.files.iter().map(|_| None).collect();
-    let mut listed_chars = 0;
-    for index in by_priority {
-        let FileListing::Diff(diff) = &request.files[index].listing else {
-            continue;
-        };
-        let listing = numbered_listing(diff);
-        let is_listed = listed_chars + listing.len() <= MAX_LISTED_DIFF_CHARS;
-        if is_listed {
-            listed_chars += listing.len();
-        }
-        listings[index] = Some(BudgetedListing { listing, is_listed });
-    }
-    listings
 }
 
 /// The numbered diffs in tree order: listed ones in the message, the rest
@@ -341,41 +280,11 @@ fn reader_brief(request: &StudioRequest) -> String {
     }
 }
 
-/// The diff's hunks, each line as `base head mark text`; a side without a
-/// number is blank.
-fn numbered_listing(diff: &FileDiff) -> String {
-    let mut listing = String::new();
-    for hunk in diff.hunks() {
-        let _ = writeln!(listing, "{}", hunk.header);
-        for line in &hunk.lines {
-            let base = line
-                .old_number
-                .map(|number| number.to_string())
-                .unwrap_or_default();
-            let head = line
-                .new_number
-                .map(|number| number.to_string())
-                .unwrap_or_default();
-            let mark = match line.kind {
-                DiffLineKind::Context => ' ',
-                DiffLineKind::Added => '+',
-                DiffLineKind::Removed => '-',
-            };
-            let _ = writeln!(
-                listing,
-                "{base:>LINE_NUMBER_WIDTH$} {head:>LINE_NUMBER_WIDTH$} {mark} {}",
-                line.text
-            );
-        }
-    }
-    listing
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use qd_diff::DiffOptions;
+    use qd_diff::{DiffOptions, FileDiff};
 
     use super::*;
     use crate::{CodeAnchor, CodeSide, RequestLayer, StudioRequestFile};
