@@ -18,6 +18,8 @@ pub struct AppSettings {
     color_theme: ColorTheme,
     /// Color folder names and counts by their changed-file totals; on by default.
     folder_heatmap: bool,
+    /// Also send viewed marks of single pull requests to GitHub; on by default.
+    mark_viewed_on_github: bool,
     /// The repositories whose other open pull requests the Others tab lists,
     /// in the order they were added.
     watched_repositories: Vec<RepoRef>,
@@ -38,6 +40,7 @@ impl AppSettings {
             cache_ttl: recorder.saved_cache_ttl().unwrap_or_default(),
             color_theme: recorder.saved_color_theme().unwrap_or_default(),
             folder_heatmap: recorder.saved_folder_heatmap().unwrap_or(true),
+            mark_viewed_on_github: recorder.saved_mark_viewed_on_github().unwrap_or(true),
             watched_repositories: recorder.saved_watched_repositories(),
             hidden_branch_rules: recorder.saved_hidden_branch_rules(),
         };
@@ -62,6 +65,22 @@ impl AppSettings {
         }
         cx.update_global::<Self, _>(|settings, _| settings.folder_heatmap = enabled);
         UiStateRecorder::record_folder_heatmap(cx, enabled);
+    }
+
+    /// Whether marking a file viewed in a single pull request (or stack
+    /// layer) also marks it viewed on GitHub.
+    pub fn mark_viewed_on_github(cx: &App) -> bool {
+        cx.global::<Self>().mark_viewed_on_github
+    }
+
+    /// Starts or stops sending viewed marks to GitHub and saves the
+    /// preference; marks already queued are still sent.
+    pub fn set_mark_viewed_on_github(cx: &mut App, enabled: bool) {
+        if Self::mark_viewed_on_github(cx) == enabled {
+            return;
+        }
+        cx.update_global::<Self, _>(|settings, _| settings.mark_viewed_on_github = enabled);
+        UiStateRecorder::record_mark_viewed_on_github(cx, enabled);
     }
 
     /// Switches every window to `color_theme` at once and saves it.

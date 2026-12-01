@@ -70,6 +70,10 @@
 //! - `merge_conflict.rs`: `MergeConflict` and `ConflictLocation`, a pull request (or a layer below it) that conflicts with its base.
 //! - `layer_conflicts_query.rs`: the GraphQL query of whether chosen stack layers conflict with their bases.
 //! - `workflow_jobs_response.rs`: the REST answers of a commit's Actions runs, their jobs and its statuses.
+//! - `viewed_mark.rs`: `ViewedMark`, a file's viewed checkbox on GitHub: viewed or not.
+//! - `viewed_file_change.rs`: `ViewedFileChange`, one file's viewed mark to set.
+//! - `viewed_file_queries.rs`: the aliased mutation text setting viewed marks, the node id query, and their answers.
+//! - `viewed_file_requests.rs`: `GitHubClient::set_files_viewed` and `pull_request_node_id`.
 //! - `workflow_job_requests.rs`: `GitHubClient::workflow_job_checks`, a commit's checks read through GitHub Actions.
 
 mod aliased_pull_requests_query;
@@ -135,6 +139,10 @@ mod status_checks_query;
 mod token_source;
 mod unified_diff;
 mod user;
+mod viewed_file_change;
+mod viewed_file_queries;
+mod viewed_file_requests;
+mod viewed_mark;
 mod viewer_request;
 mod viewer_review;
 mod workflow_job_requests;
@@ -181,4 +189,7 @@ pub use stack_membership::StackMembership;
 pub use status_check::{CheckSource, StatusCheck};
 pub use token_source::TokenSource;
 pub use user::User;
+pub use viewed_file_change::ViewedFileChange;
+pub use viewed_file_queries::MAX_VIEWED_CHANGES_PER_REQUEST;
+pub use viewed_mark::ViewedMark;
 pub use viewer_review::ViewerReview;

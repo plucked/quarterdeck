@@ -101,6 +101,9 @@ impl GitHubClient {
             body,
             etag: header_text(&headers, "etag").map(ETag::new),
             next_page: header_text(&headers, "link").and_then(|link| next_page_url(&link)),
+            budget,
+            retry_after_seconds: header_text(&headers, "retry-after")
+                .and_then(|seconds| seconds.parse().ok()),
         })
     }
 }

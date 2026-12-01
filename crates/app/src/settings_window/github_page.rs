@@ -14,13 +14,14 @@ use crate::theme;
 const BREAKDOWN_NAME_WIDTH: f32 = 160.;
 
 impl SettingsWindow {
-    /// The GitHub page: the account, how long cached data is kept, what the
+    /// The GitHub page: the account, whether viewed marks are also sent to GitHub, how long cached data is kept, what the
     /// cache holds and clearing it, and how much of the API this session used.
     pub(super) fn render_github_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let account_rows = self.render_account_rows(cx);
         let has_cleared_cache = self.has_cleared_cache();
         let cache_usage = self.cache_usage();
         let ttl = AppSettings::cache_ttl(cx);
+        let marks_viewed_on_github = AppSettings::mark_viewed_on_github(cx);
         let usage = cx
             .global::<AppServices>()
             .github
@@ -32,6 +33,17 @@ impl SettingsWindow {
             .flex()
             .flex_col()
             .child(account_rows)
+            .child(SettingRow::new(
+                "Viewed files",
+                "Also mark them as viewed on GitHub (single pull requests and stack layers; combined reviews stay local).",
+                SegmentedControl::new("mark-viewed-on-github")
+                    .option("Off", !marks_viewed_on_github, |_, cx| {
+                        AppSettings::set_mark_viewed_on_github(cx, false);
+                    })
+                    .option("On", marks_viewed_on_github, |_, cx| {
+                        AppSettings::set_mark_viewed_on_github(cx, true);
+                    }),
+            ))
             .child(SettingRow::new(
                 "Keep cached data for",
                 "Pull requests and files not used for this long are removed from the local cache.",

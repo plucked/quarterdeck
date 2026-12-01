@@ -15,6 +15,7 @@ impl PullRequestDetail {
             return;
         };
         self.viewed_undo.clear();
+        let mut toggles = Vec::new();
         for index in indices {
             let Some(file) = self.loaded_files().get(*index).cloned() else {
                 continue;
@@ -27,9 +28,11 @@ impl PullRequestDetail {
                     was_viewed: before.is_viewed,
                     was_collapsed: before.is_collapsed,
                 });
-                toggle.record(scope.clone(), cx);
+                toggles.push(toggle);
             }
         }
+        // Save them together: the GitHub send is scheduled once for the action.
+        self.record_viewed_toggles(toggles, &scope, cx);
         self.rebuild_rows(self.anchor_at_top());
         cx.notify();
     }
@@ -40,6 +43,7 @@ impl PullRequestDetail {
             return;
         };
         let changes = std::mem::take(&mut self.viewed_undo);
+        let mut toggles = Vec::new();
         for change in changes {
             let file = self
                 .loaded_files()
@@ -51,9 +55,11 @@ impl PullRequestDetail {
             if let Some(file) = file
                 && let Some(toggle) = change.restore(&file, &mut self.file_review)
             {
-                toggle.record(scope.clone(), cx);
+                toggles.push(toggle);
             }
         }
+        // Save them together: the GitHub send is scheduled once for the Undo.
+        self.record_viewed_toggles(toggles, &scope, cx);
         self.rebuild_rows(self.anchor_at_top());
         cx.notify();
     }

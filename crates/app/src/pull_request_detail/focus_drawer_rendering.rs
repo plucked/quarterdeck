@@ -5,6 +5,9 @@ use super::pull_request_detail::PullRequestDetail;
 use super::search_scope::SearchScope;
 use crate::controls::{Button, NumberFlow, ProgressBar, TextTooltip};
 use crate::theme;
+use crate::viewed_mark_sync::ViewedMarkSync;
+
+use super::viewed_mark_destination::ViewedMarkDestination;
 
 const COMPACT_RESET_WIDTH: f32 = 350.;
 
@@ -39,7 +42,8 @@ impl PullRequestDetail {
             .into_any_element()
     }
 
-    /// Scoped search and Filters above the combined horizontal progress control and viewed actions.
+    /// Scoped search and Filters above the combined horizontal progress control and viewed actions,
+    /// then a line when viewed marks could not be sent to GitHub.
     fn render_focus_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex_none()
@@ -53,6 +57,28 @@ impl PullRequestDetail {
             .border_color(theme::border())
             .child(self.render_files_search_row(cx))
             .child(self.render_viewed_row(cx))
+            .children(self.render_viewed_sync_error(cx))
+    }
+
+    /// One quiet line under the viewed row while marks of the shown pull
+    /// request could not be sent to GitHub: only where its marks go to
+    /// GitHub (the same decision that sends them), gone after a success.
+    fn render_viewed_sync_error(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let scope = self.review_scope()?;
+        let pull_request = match self.viewed_mark_destination(scope, cx) {
+            ViewedMarkDestination::AlsoGitHub { pull_request, .. } => pull_request,
+            ViewedMarkDestination::SettingOff
+            | ViewedMarkDestination::Offline
+            | ViewedMarkDestination::CombinedReview
+            | ViewedMarkDestination::NotShown => return None,
+        };
+        let error = ViewedMarkSync::error_for(cx, &pull_request)?;
+        Some(
+            div()
+                .text_xs()
+                .text_color(theme::danger())
+                .child(viewed_sync_warning(error)),
+        )
     }
 
     /// The first header row keeps scoped search beside the filter drawer toggle.
@@ -276,5 +302,27 @@ impl PullRequestDetail {
                         .on_click(cx.listener(|detail, _, _, cx| detail.retry_content_search(cx))))))
             .child(div().child(NumberFlow::label(format!("{} text · {} unavailable · {} failed", drawer.indexed, drawer.skipped, drawer.failed))))
             .when(drawer.retry_task.is_some(), |footer| footer.child("GitHub asked to wait before retrying."))
+    }
+}
+
+/// The warning for viewed marks GitHub did not take, naming the switch
+/// that stops sending them; one period after the error, never two.
+fn viewed_sync_warning(error: &str) -> String {
+    let error = error.trim_end().trim_end_matches('.');
+    format!(
+        "Viewed marks not sent to GitHub: {error}. Settings → GitHub → Viewed files turns this off."
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The error reads as one sentence whether or not it ends in a period.
+    #[test]
+    fn warning_ends_the_error_with_one_period() {
+        let expected = "Viewed marks not sent to GitHub: no access. Settings → GitHub → Viewed files turns this off.";
+        assert_eq!(viewed_sync_warning("no access"), expected);
+        assert_eq!(viewed_sync_warning("no access."), expected);
     }
 }

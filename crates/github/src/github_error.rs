@@ -33,6 +33,10 @@ pub enum GitHubError {
     /// large, missing or not a file (`reason` completes "the file …").
     #[error("the file {reason}")]
     NoFileText { reason: &'static str },
+    /// More viewed marks were passed to one request than it may hold
+    /// (`MAX_VIEWED_CHANGES_PER_REQUEST`); the caller splits them first.
+    #[error("{count} viewed marks are too many for one request")]
+    TooManyViewedChanges { count: usize },
     /// The response body did not match the expected JSON shape.
     #[error("decode error: {0}")]
     Decode(#[from] serde_json::Error),

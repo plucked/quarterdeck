@@ -60,20 +60,19 @@ impl PullRequestDetail {
 
     /// The small LED next to the app title. Its hover text names the active step or error.
     pub(crate) fn render_activity_indicator(&self) -> Option<AnyElement> {
-        let (label, color) = match &self.layer_refresh_error {
-            Some(error) => (
+        let (label, color) = if let Some(error) = &self.layer_refresh_error {
+            (
                 format!("Refresh failed. Showing the last loaded diff. {error}").into(),
                 theme::danger(),
-            ),
-            None => {
-                let activity = self.activity()?;
-                let color = if activity.is_network {
-                    theme::accent()
-                } else {
-                    theme::muted()
-                };
-                (activity.label, color)
-            }
+            )
+        } else {
+            let activity = self.activity()?;
+            let color = if activity.is_network {
+                theme::accent()
+            } else {
+                theme::muted()
+            };
+            (activity.label, color)
         };
         Some(
             div()

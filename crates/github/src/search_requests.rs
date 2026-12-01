@@ -102,6 +102,8 @@ mod tests {
             body,
             etag: None,
             next_page: next.map(str::to_owned),
+            budget: None,
+            retry_after_seconds: None,
         }
     }
     #[test]

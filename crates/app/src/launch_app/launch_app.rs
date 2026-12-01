@@ -16,6 +16,7 @@ use crate::main_window::MainWindow;
 use crate::review_queue::{TOP_BAR_HEIGHT, TRAFFIC_LIGHT_HEIGHT};
 use crate::startup_splash::StartupSplash;
 use crate::ui_state::UiStateRecorder;
+use crate::viewed_mark_sync::ViewedMarkSync;
 
 const WINDOW_TITLE: &str = "Quarterdeck";
 const WINDOW_MIN_WIDTH: f32 = 720.;
@@ -55,6 +56,7 @@ pub fn launch_app() {
             cx.set_global(AppSettings::load(&recorder));
             cx.set_global(services.clone());
             cx.set_global(recorder);
+            ViewedMarkSync::install(cx);
             cx.on_app_quit(|cx| {
                 cx.global_mut::<UiStateRecorder>().flush_on_quit();
                 async {}

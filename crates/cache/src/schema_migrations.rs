@@ -850,6 +850,13 @@ const SCHEMA_MIGRATIONS: &[&str] = &[
     // Persist the Deleted kind filter toggle alongside the other hidden kinds.
     "ALTER TABLE review_layout ADD COLUMN hide_deleted INTEGER NOT NULL DEFAULT 0
         CHECK (hide_deleted IN (0, 1));",
+    r"
+    -- Preferences of talking to GitHub (one row): viewed marks are also sent to GitHub, on by default.
+    CREATE TABLE github_settings (
+        id                    INTEGER PRIMARY KEY CHECK (id = 1),
+        mark_viewed_on_github INTEGER NOT NULL DEFAULT 1 CHECK (mark_viewed_on_github IN (0, 1))
+    );
+",
 ];
 
 /// Applies every migration newer than the database's `user_version`, each in
@@ -917,6 +924,47 @@ mod tests {
             )
             .unwrap();
         assert_eq!(appearance, ("vellum".into(), true));
+    }
+
+    /// Upgrading keeps the other settings and starts sending viewed marks to GitHub.
+    #[test]
+    fn github_settings_migration_defaults_to_marking_viewed_on_github() {
+        // Set up the schema before the GitHub settings existed, with a saved TTL.
+        let mut connection = Connection::open_in_memory().unwrap();
+        let before = SCHEMA_MIGRATIONS
+            .iter()
+            .position(|sql| sql.contains("CREATE TABLE github_settings"))
+            .unwrap();
+        for sql in &SCHEMA_MIGRATIONS[..before] {
+            connection.execute_batch(sql).unwrap();
+        }
+        connection
+            .pragma_update(None, "user_version", i64::try_from(before).unwrap())
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO cache_settings (id, ttl_hours) VALUES (1, 72)",
+                [],
+            )
+            .unwrap();
+
+        // Apply the upgrade: the TTL stays, and a new row defaults to on.
+        apply_schema_migrations(&mut connection).unwrap();
+        let ttl_hours: u32 = connection
+            .query_row("SELECT ttl_hours FROM cache_settings", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(ttl_hours, 72);
+        connection
+            .execute("INSERT INTO github_settings (id) VALUES (1)", [])
+            .unwrap();
+        let enabled: bool = connection
+            .query_row(
+                "SELECT mark_viewed_on_github FROM github_settings",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(enabled);
     }
 
     /// Upgrading a saved plan preserves its file sequence and starts each file as one stop.

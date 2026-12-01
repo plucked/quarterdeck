@@ -156,7 +156,8 @@ impl PullRequestDetail {
             return;
         };
         self.viewed_undo.clear();
-        self.file_review.toggle_viewed(&loaded).record(scope, cx);
+        let toggle = self.file_review.toggle_viewed(&loaded);
+        self.record_viewed_toggles(vec![toggle], &scope, cx);
         self.rebuild_file_rows(file);
         cx.notify();
     }

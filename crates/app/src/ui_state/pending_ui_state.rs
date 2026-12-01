@@ -18,6 +18,7 @@ pub struct PendingUiState {
     pub cache_ttl: Option<CacheTtl>,
     pub color_theme: Option<ColorTheme>,
     pub folder_heatmap: Option<bool>,
+    pub mark_viewed_on_github: Option<bool>,
     pub review_layout: Option<ReviewLayoutState>,
     pub sidebar_width: Option<f32>,
     pub side_panel_width: Option<f32>,
@@ -49,6 +50,7 @@ impl PendingUiState {
             && self.cache_ttl.is_none()
             && self.color_theme.is_none()
             && self.folder_heatmap.is_none()
+            && self.mark_viewed_on_github.is_none()
             && self.review_layout.is_none()
             && self.sidebar_width.is_none()
             && self.side_panel_width.is_none()
@@ -113,6 +115,12 @@ impl PendingUiState {
         }
         if let Some(enabled) = self.folder_heatmap {
             report_failed_write("the folder heatmap", store.put_folder_heatmap(enabled));
+        }
+        if let Some(enabled) = self.mark_viewed_on_github {
+            report_failed_write(
+                "marking viewed files on GitHub",
+                store.put_mark_viewed_on_github(enabled),
+            );
         }
 
         // Take the queue under the database lock so a reader sees each edit either

@@ -493,8 +493,8 @@ impl Render for ReviewQueue {
                     div()
                         .absolute()
                         .right_2()
-                        .when(is_fullscreen, |position| position.bottom_2())
-                        .when(!is_fullscreen, |position| position.top_1())
+                        .when(is_fullscreen, gpui::Styled::bottom_2)
+                        .when(!is_fullscreen, gpui::Styled::top_1)
                         .child(Self::render_focus_mode_toggle(true, false, cx)),
                 )
             })

@@ -32,6 +32,7 @@
 //! - `checks_panel/`: `ChecksPanel`, the side panel's Checks tab: the shown pull request's CI checks.
 //! - `claude_session_picker/`: active Claude sessions and one-way review-note submission.
 //! - `ui_state/`: saves and restores what the UI showed across relaunches.
+//! - `viewed_mark_sync/`: `ViewedMarkSync`, sends the user's viewed marks to GitHub, queued at app level.
 
 mod app_commands;
 mod app_services;
@@ -63,6 +64,7 @@ mod startup_splash;
 mod text_area;
 mod theme;
 mod ui_state;
+mod viewed_mark_sync;
 mod word_range_at;
 
 fn main() {

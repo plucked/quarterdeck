@@ -109,7 +109,8 @@ impl GitHubClient {
     }
 
     /// Sends a GraphQL query or mutation and decodes its data; GraphQL
-    /// errors (reported with status 200) become [`GitHubError::Api`].
+    /// errors (reported with status 200) become [`GitHubError::Api`], a
+    /// used-up budget (`RATE_LIMITED`) a throttling error.
     pub(crate) fn graphql<T: DeserializeOwned>(
         &self,
         query: &str,
@@ -145,7 +146,7 @@ impl GitHubClient {
             None,
         );
         let response = self.read_response(builder.send_json(&request)?, &mut |_| {})?;
-        Ok(serde_json::from_str(&response.body)?)
+        decode_graphql_answer(&response)
     }
 
     /// A pull request by number, shaped like the search results (same id),
@@ -265,10 +266,141 @@ impl GitHubClient {
     }
 }
 
+/// A GraphQL answer decoded; one refused with an error of type
+/// `RATE_LIMITED` (status 200) is a throttling error, so every caller backs
+/// off. Decided here once: [`GitHubError::RateLimited`] until the reset only
+/// when the response's headers show nothing remaining; otherwise (a
+/// per-minute or secondary limit with budget left, or no headers)
+/// [`GitHubError::SlowDown`], for the `retry-after` seconds when sent, else
+/// for an unknown wait.
+fn decode_graphql_answer<T: DeserializeOwned>(
+    response: &HttpResponse,
+) -> Result<GraphQlResponse<T>, GitHubError> {
+    let answer: GraphQlResponse<T> = serde_json::from_str(&response.body)?;
+    if !answer.is_rate_limited() {
+        return Ok(answer);
+    }
+    let used_up = response.budget.filter(|(_, limit)| limit.remaining == 0);
+    Err(match used_up {
+        Some((resource, limit)) => GitHubError::RateLimited {
+            resource: resource.name(),
+            resets_at: limit.resets_at,
+        },
+        None => GitHubError::SlowDown {
+            retry_after_seconds: response.retry_after_seconds,
+        },
+    })
+}
+
 /// A GraphQL failure (reported with status 200) as an API error.
 pub(crate) fn graphql_error(message: String) -> GitHubError {
     GitHubError::Api {
         status: StatusCode::OK.as_u16(),
         body: message,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RateLimit, RateLimitResource};
+
+    /// An answer as read, with status 200, `budget` from its headers and
+    /// their `retry-after` seconds.
+    fn answer(
+        body: &str,
+        budget: Option<(RateLimitResource, RateLimit)>,
+        retry_after_seconds: Option<u64>,
+    ) -> HttpResponse {
+        HttpResponse {
+            status: StatusCode::OK,
+            body: body.to_owned(),
+            etag: None,
+            next_page: None,
+            budget,
+            retry_after_seconds,
+        }
+    }
+
+    /// A GraphQL budget with `remaining` left, refilling at a fixed time.
+    fn graphql_budget(remaining: u32) -> (RateLimitResource, RateLimit) {
+        (
+            RateLimitResource::GraphQl,
+            RateLimit {
+                limit: 5000,
+                remaining,
+                resets_at: 1_900_000_000,
+            },
+        )
+    }
+
+    /// Decodes a `RATE_LIMITED` answer, which must fail.
+    fn rate_limited_error(response: &HttpResponse) -> GitHubError {
+        decode_graphql_answer::<serde_json::Value>(response)
+            .err()
+            .unwrap()
+    }
+
+    const RATE_LIMITED_BODY: &str = r#"{"data": null, "errors": [{"type": "RATE_LIMITED", "message": "API rate limit already exceeded for user ID 1."}]}"#;
+
+    /// A `RATE_LIMITED` answer whose headers show the budget used up waits
+    /// until the reported reset.
+    #[test]
+    fn used_up_budget_waits_for_the_reset() {
+        let error = rate_limited_error(&answer(RATE_LIMITED_BODY, Some(graphql_budget(0)), None));
+        assert!(error.is_throttled());
+        assert!(matches!(
+            error,
+            GitHubError::RateLimited {
+                resource: "GraphQL",
+                resets_at: 1_900_000_000
+            }
+        ));
+    }
+
+    /// With budget left (a per-minute or secondary limit) it is a slowdown,
+    /// for GitHub's `retry-after` when sent, else for an unknown wait; no
+    /// headers at all give an unknown wait too.
+    #[test]
+    fn limit_with_budget_left_slows_down() {
+        let error = rate_limited_error(&answer(
+            RATE_LIMITED_BODY,
+            Some(graphql_budget(4000)),
+            Some(30),
+        ));
+        assert!(matches!(
+            error,
+            GitHubError::SlowDown {
+                retry_after_seconds: Some(30)
+            }
+        ));
+        assert_eq!(
+            error.retry_after(),
+            Some(std::time::Duration::from_secs(30))
+        );
+
+        let error =
+            rate_limited_error(&answer(RATE_LIMITED_BODY, Some(graphql_budget(4000)), None));
+        assert!(matches!(
+            error,
+            GitHubError::SlowDown {
+                retry_after_seconds: None
+            }
+        ));
+
+        let error = rate_limited_error(&answer(RATE_LIMITED_BODY, None, None));
+        assert!(error.is_throttled());
+        assert_eq!(error.retry_after(), None);
+    }
+
+    /// An ordinary GraphQL error still fails as an API error, not throttling.
+    #[test]
+    fn ordinary_graphql_error_stays_api() {
+        let body = r#"{"data": null, "errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a PullRequest"}]}"#;
+        let decoded =
+            decode_graphql_answer::<serde_json::Value>(&answer(body, None, None)).unwrap();
+        let error = decoded.into_data().map_err(graphql_error).err().unwrap();
+        assert!(!error.is_throttled());
+        assert!(matches!(error, GitHubError::Api { status: 200, .. }));
     }
 }

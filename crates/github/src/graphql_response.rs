@@ -2,6 +2,9 @@ use serde::Deserialize;
 
 /// The `type` GitHub gives an error on data the token may not read.
 const FORBIDDEN_ERROR_TYPE: &str = "FORBIDDEN";
+/// The `type` GitHub gives an error when the GraphQL budget is used up; the
+/// answer still comes with status 200.
+const RATE_LIMITED_ERROR_TYPE: &str = "RATE_LIMITED";
 
 /// A GraphQL answer: the data, or (with status 200 all the same) errors.
 #[derive(Deserialize)]
@@ -20,6 +23,14 @@ struct GraphQlError {
 }
 
 impl<T> GraphQlResponse<T> {
+    /// Whether GitHub refused the query because the budget is used up: any
+    /// error of type `RATE_LIMITED`.
+    pub fn is_rate_limited(&self) -> bool {
+        self.errors
+            .iter()
+            .any(|error| error.kind.as_deref() == Some(RATE_LIMITED_ERROR_TYPE))
+    }
+
     /// The data, or the error messages joined when there is none (or when
     /// GraphQL reported errors next to partial data, which callers do not use).
     pub fn into_data(self) -> Result<T, String> {

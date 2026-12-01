@@ -151,6 +151,18 @@ struct LayerRefresh {
 impl EventEmitter<DetailEvent> for PullRequestDetail {}
 
 impl PullRequestDetail {
+    /// Redraws when an avatar it shows arrives; not for every author the queue lists.
+    fn subscribe_to_avatars(cx: &mut Context<Self>) -> Subscription {
+        cx.subscribe(
+            &AvatarImages::global(cx),
+            |detail, _, event: &AvatarLoaded, cx| {
+                if detail.shows_avatar(&event.url) {
+                    cx.notify();
+                }
+            },
+        )
+    }
+
     /// An empty pane that follows the diff settings in [`AppSettings`].
     pub fn new(services: AppServices, cx: &mut Context<Self>) -> Self {
         let diff_settings = AppSettings::diff_view(cx);
@@ -236,18 +248,7 @@ impl PullRequestDetail {
                 .saved_panel_widths()
                 .unwrap_or_default()
                 .side_panel,
-            _subscriptions: [
-                settings_subscription,
-                // Only the avatars it shows redraw it, not every author the queue lists.
-                cx.subscribe(
-                    &AvatarImages::global(cx),
-                    |detail, _, event: &AvatarLoaded, cx| {
-                        if detail.shows_avatar(&event.url) {
-                            cx.notify();
-                        }
-                    },
-                ),
-            ],
+            _subscriptions: [settings_subscription, Self::subscribe_to_avatars(cx)],
         };
         detail.focus_drawer.subscription = Some(cx.subscribe(
             &search_input,

@@ -82,7 +82,9 @@
 //! - `folder_summary.rs`: `FolderSummary`, a folder's changed lines, file count, heat and viewed state for its tree row.
 //! - `line_counts.rs`: `LineCounts`, lines added and removed.
 //! - `file_review_state.rs`: `FileReviewState`, which files are viewed and collapsed.
-//! - `viewed_toggle.rs`: `ViewedToggle`, what toggling a viewed checkbox did.
+//! - `viewed_toggle.rs`: `ViewedToggle`, what toggling a viewed checkbox did, and the same mark as GitHub sets it.
+//! - `viewed_mark_destination.rs`: `ViewedMarkDestination`, whether a viewed mark also goes to GitHub, and why not.
+//! - `viewed_mark_recording.rs`: `PullRequestDetail::viewed_mark_destination` (where marks go now) and `record_viewed_toggles`, which saves one action's viewed marks and queues them for GitHub together when decided.
 //! - `load_progress.rs`: `LoadProgress`, how far loading the files has come.
 //! - `batch_progress.rs`: `BatchProgress`, how many of the syntax coloring's batches are done.
 //! - `review_target.rs`: `ReviewTarget`, one layer or a combined range of stack layers.
@@ -245,6 +247,8 @@ mod studio_request;
 mod summary_rendering;
 mod syntax_highlighting;
 mod thread_resolution;
+mod viewed_mark_destination;
+mod viewed_mark_recording;
 mod viewed_toggle;
 
 #[cfg(test)]

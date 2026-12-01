@@ -127,6 +127,21 @@ impl UiStateRecorder {
         Self::record(cx, |pending| pending.folder_heatmap = Some(enabled));
     }
 
+    /// Whether viewed marks are also sent to GitHub, as saved; none when
+    /// unsaved or unreadable. Reads one small local row on the main thread
+    /// at startup only.
+    pub fn saved_mark_viewed_on_github(&self) -> Option<bool> {
+        self.store
+            .lock()
+            .mark_viewed_on_github()
+            .unwrap_or_else(|error| report_unreadable("marking viewed files on GitHub", &error))
+    }
+
+    /// Records whether viewed marks are also sent to GitHub and schedules a write.
+    pub fn record_mark_viewed_on_github(cx: &mut App, enabled: bool) {
+        Self::record(cx, |pending| pending.mark_viewed_on_github = Some(enabled));
+    }
+
     /// The review layout saved before the last relaunch; `None` when there
     /// is none or it no longer reads. Reads on the main thread at startup only.
     pub fn saved_review_layout(&self) -> Option<ReviewLayoutState> {

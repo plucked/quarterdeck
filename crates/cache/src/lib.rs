@@ -16,6 +16,7 @@
 //! - `cache_settings_storage.rs`: reads and writes of the cache TTL.
 //! - `color_theme.rs`: `ColorTheme`, the app's color theme.
 //! - `appearance_settings_storage.rs`: reads and writes of the color theme.
+//! - `github_settings_storage.rs`: reads and writes of the GitHub preferences: whether viewed marks are also sent to GitHub.
 //! - `cached_statements.rs`: `execute_cached`, a write through the connection's statement cache, for statements run per row.
 //! - `sql_integers.rs`: checked conversions between GitHub numbers and SQLite integers.
 //! - `unix_now.rs`: the current time as stored.
@@ -120,6 +121,7 @@ mod folded_groups;
 mod folded_groups_storage;
 mod github_cache;
 mod github_enum_sql_text;
+mod github_settings_storage;
 mod guided_review_storage;
 mod hidden_branch_rule;
 mod hidden_branch_rules_storage;
