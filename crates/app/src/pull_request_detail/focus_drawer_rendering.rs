@@ -1,6 +1,7 @@
 use gpui::{AnyElement, Context, IntoElement, div, prelude::*, px, svg};
 use qd_cache::FilesMode;
 
+use super::open_drawer::OpenDrawer;
 use super::pull_request_detail::PullRequestDetail;
 use super::search_scope::SearchScope;
 use crate::controls::{Button, NumberFlow, ProgressBar, TextTooltip};
@@ -20,8 +21,9 @@ impl PullRequestDetail {
             .flex()
             .flex_col()
             .child(self.render_focus_header(cx))
-            .when(self.focus_drawer.filters_open, |pane| {
-                pane.child(self.render_filter_controls(cx))
+            .map(|pane| match self.focus_drawer.open {
+                OpenDrawer::Closed => pane,
+                OpenDrawer::Filters => pane.child(self.render_filter_controls(cx)),
             })
             .child(match self.focus_drawer.mode {
                 FilesMode::Tree if !self.file_tree.search.query.trim().is_empty() => {
@@ -125,7 +127,8 @@ impl PullRequestDetail {
                     .cursor_pointer()
                     .tooltip(TextTooltip::builder("Filters: Kind and Type"))
                     .when(
-                        self.focus_drawer.filters_open || self.file_tree().has_chips_set(),
+                        self.focus_drawer.open == OpenDrawer::Filters
+                            || self.file_tree().has_chips_set(),
                         |button| button.bg(theme::selected()),
                     )
                     .hover(|style| style.bg(theme::hover()))

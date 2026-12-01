@@ -15,6 +15,7 @@
 //! - `review_agent_task.rs`: generation identity, snapshot and cancellation owned by a live task.
 //! - `focus_drawer.rs`: Interactive Files controls and background content indexing, owned by one detail pane.
 //! - `focus_drawer_rendering.rs`: focus drawer rendering
+//! - `open_drawer.rs`: `OpenDrawer`, which drawer is open under the Files search row.
 //! - `file_search.rs`: The query and its derived matches; empty queries admit all files.
 //! - `search_scope.rs`: The data searched by the Files field.
 //! - `content_match.rs`: A matching line in a complete source file, with a one-based line number.
@@ -358,3 +359,4 @@ mod group_diff;
 mod group_diff_actions;
 
 mod navigation_file_target;
+mod open_drawer;

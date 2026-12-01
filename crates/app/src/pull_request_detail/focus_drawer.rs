@@ -4,6 +4,7 @@ use std::sync::Arc;
 use gpui::{Entity, Subscription, Task, UniformListScrollHandle};
 use qd_cache::FilesMode;
 
+use super::open_drawer::OpenDrawer;
 use super::run_cancel::RunCancel;
 use crate::text_area::TextArea;
 
@@ -11,7 +12,8 @@ use crate::text_area::TextArea;
 /// Content is shared with independent search tasks; changing scopes drops every task.
 pub(super) struct FocusDrawer {
     pub mode: FilesMode,
-    pub filters_open: bool,
+    /// The drawer open under the search row.
+    pub open: OpenDrawer,
     pub input: Entity<TextArea>,
     pub subscription: Option<Subscription>,
     pub preview: Option<super::search_preview::SearchPreview>,
@@ -35,7 +37,7 @@ impl FocusDrawer {
         Self {
             mode,
             input,
-            filters_open: false,
+            open: OpenDrawer::Closed,
             subscription: None,
             preview: None,
             preview_task: None,

@@ -4,6 +4,7 @@ use futures::{StreamExt as _, channel::mpsc};
 use gpui::{Context, ScrollStrategy};
 
 use super::file_search::{content_matches, fuzzy_path};
+use super::open_drawer::OpenDrawer;
 use super::pull_request_detail::PullRequestDetail;
 use super::run_cancel::RunCancel;
 use super::search_content_job::SearchContentJob;
@@ -40,7 +41,7 @@ impl PullRequestDetail {
 
     /// Opens or closes the optional facets below the two fixed header rows.
     pub(super) fn toggle_filters_drawer(&mut self, cx: &mut Context<Self>) {
-        self.focus_drawer.filters_open = !self.focus_drawer.filters_open;
+        self.focus_drawer.open = self.focus_drawer.open.toggled(OpenDrawer::Filters);
         cx.notify();
     }
 
