@@ -47,6 +47,7 @@
 //! - `diff_view_settings.rs`: `DiffViewSettings`, how file diffs are shown.
 //! - `diff_layout.rs`: `DiffLayout`, unified or side by side.
 //! - `line_wrapping.rs`: `LineWrapping`, wrap or scroll long lines.
+//! - `large_diffs.rs`: `LargeDiffs`, whether files with large diffs start shown or collapsed.
 //! - `diff_option_sql_text.rs`: SQL text of the `qd-diff` enums in the settings.
 //! - `diff_view_settings_storage.rs`: reads and writes of the diff view settings.
 //! - `viewed_file.rs`: `ViewedFile`, a file marked as viewed.
@@ -125,6 +126,7 @@ mod github_settings_storage;
 mod guided_review_storage;
 mod hidden_branch_rule;
 mod hidden_branch_rules_storage;
+mod large_diffs;
 mod line_wrapping;
 mod note_anchor;
 mod note_destination;
@@ -185,6 +187,7 @@ pub use files_mode::FilesMode;
 pub use folded_groups::{FoldedGroups, FoldedStack};
 pub use github_cache::GitHubCache;
 pub use hidden_branch_rule::HiddenBranchRule;
+pub use large_diffs::LargeDiffs;
 pub use line_wrapping::LineWrapping;
 pub use note_anchor::NoteAnchor;
 pub use note_destination::NoteDestination;

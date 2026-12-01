@@ -77,11 +77,13 @@
 //! - `fetch_changed_files.rs`: gets a pull request's files from the cache, asking GitHub as little as possible.
 //! - `file_set_update.rs`: `FileSetUpdate`, whether cached files are confirmed or refetched.
 //! - `loaded_file.rs`: `LoadedFile`, a changed file with its built diff, colors and sizes.
+//! - `diff_size.rs`: `DiffSize` (small, large, very large) and its thresholds `LARGE_DIFF_LINES` and `HUGE_DIFF_LINES`.
 //! - `file_tree_state.rs`: `FileTreeState`, the file tree panel's tree, filter, folders and rows.
 //! - `folder_viewed_state.rs`: `FolderViewedState`, none, some or all of a folder viewed.
 //! - `folder_summary.rs`: `FolderSummary`, a folder's changed lines, file count, heat and viewed state for its tree row.
 //! - `line_counts.rs`: `LineCounts`, lines added and removed.
-//! - `file_review_state.rs`: `FileReviewState`, which files are viewed and collapsed.
+//! - `file_review_state.rs`: `FileReviewState`, which files are viewed and collapsed, how each starts (`StartingFold`) and which folds are the Large diffs setting's.
+//! - `large_diff_refolding.rs`: `PullRequestDetail::refold_large_diffs`, the open review following a change of the Large diffs setting.
 //! - `viewed_toggle.rs`: `ViewedToggle`, what toggling a viewed checkbox did, and the same mark as GitHub sets it.
 //! - `viewed_mark_destination.rs`: `ViewedMarkDestination`, whether a viewed mark also goes to GitHub, and why not.
 //! - `viewed_mark_recording.rs`: `PullRequestDetail::viewed_mark_destination` (where marks go now) and `record_viewed_toggles`, which saves one action's viewed marks and queues them for GitHub together when decided.
@@ -182,6 +184,7 @@ mod diff_find_rendering;
 mod diff_line_ref;
 mod diff_selection;
 mod diff_selection_actions;
+mod diff_size;
 mod fetch_changed_files;
 mod fetch_combined_files;
 mod fetch_file_text;
@@ -199,6 +202,7 @@ mod folder_summary;
 mod folder_viewed_state;
 mod github_review_actions;
 mod highlighted_diff;
+mod large_diff_refolding;
 mod layer_request;
 mod line_counts;
 mod lines_label;
@@ -255,6 +259,7 @@ mod viewed_toggle;
 mod tests;
 
 pub use detail_event::DetailEvent;
+pub use diff_size::{HUGE_DIFF_LINES, LARGE_DIFF_LINES};
 pub use layer_request::LayerRequest;
 pub use pull_request_detail::PullRequestDetail;
 

@@ -13,9 +13,10 @@ const DEFAULT_HIGHLIGHT_BATCHES: usize = 4;
 
 impl PullRequestDetail {
     /// Applies diff settings changed in
-    /// [`AppSettings`](crate::app_settings::AppSettings). Layout and
-    /// wrapping rebuild the rows (heights change); whitespace and highlight
-    /// rebuild the diffs off the main thread first.
+    /// [`AppSettings`](crate::app_settings::AppSettings). Layout, wrapping
+    /// and a Large diffs change rebuild the rows (heights change, files fold
+    /// or unfold); whitespace and highlight rebuild the diffs off the main
+    /// thread first.
     pub(super) fn apply_diff_settings(
         &mut self,
         settings: DiffViewSettings,
@@ -23,8 +24,11 @@ impl PullRequestDetail {
     ) {
         let previous = self.diff_settings;
         self.diff_settings = settings;
+        let is_refolded = self.refold_large_diffs(previous.large_diffs);
         if previous.diff_options() == settings.diff_options() {
-            if previous.layout != settings.layout || previous.wrapping != settings.wrapping {
+            let is_relaid =
+                previous.layout != settings.layout || previous.wrapping != settings.wrapping;
+            if is_relaid || is_refolded {
                 self.rebuild_rows(self.anchor_at_top());
             }
             cx.notify();

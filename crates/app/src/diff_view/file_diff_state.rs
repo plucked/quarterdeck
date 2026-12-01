@@ -5,6 +5,4 @@ pub struct FileDiffState {
     pub is_collapsed: bool,
     /// The user marked the file as viewed at its current patch.
     pub is_viewed: bool,
-    /// Big enough to start collapsed; a collapsed large file offers to expand.
-    pub is_large: bool,
 }

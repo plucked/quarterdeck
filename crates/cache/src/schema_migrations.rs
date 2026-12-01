@@ -857,6 +857,9 @@ const SCHEMA_MIGRATIONS: &[&str] = &[
         mark_viewed_on_github INTEGER NOT NULL DEFAULT 1 CHECK (mark_viewed_on_github IN (0, 1))
     );
 ",
+    // Preserve existing diff preferences and start showing large diffs.
+    "ALTER TABLE diff_view_settings ADD COLUMN large_diffs TEXT NOT NULL
+        DEFAULT 'shown' CHECK (large_diffs IN ('shown', 'collapsed'));",
 ];
 
 /// Applies every migration newer than the database's `user_version`, each in
@@ -1153,5 +1156,55 @@ mod tests {
             )
             .unwrap();
         assert_eq!(flags, (true, true, false));
+    }
+
+    /// Upgrading keeps the saved diff preferences and starts showing large
+    /// diffs; the column takes only the values `LargeDiffs` stores.
+    #[test]
+    fn large_diffs_migration_preserves_diff_settings() {
+        // Set up the schema before the large diff preference, with saved diff settings.
+        let mut connection = Connection::open_in_memory().unwrap();
+        let before = SCHEMA_MIGRATIONS
+            .iter()
+            .position(|sql| sql.contains("ADD COLUMN large_diffs"))
+            .unwrap();
+        for sql in &SCHEMA_MIGRATIONS[..before] {
+            connection.execute_batch(sql).unwrap();
+        }
+        connection
+            .pragma_update(None, "user_version", i64::try_from(before).unwrap())
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO diff_view_settings
+                    (id, layout, highlight, whitespace, wrapping, double_click_to_comment)
+                 VALUES (1, 'split', 'words', 'ignore', 'wrap', 1)",
+                [],
+            )
+            .unwrap();
+
+        // Apply the upgrade: the saved row stays, and large diffs show.
+        apply_schema_migrations(&mut connection).unwrap();
+        let saved: (String, bool, String) = connection
+            .query_row(
+                "SELECT layout, double_click_to_comment, large_diffs FROM diff_view_settings",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(saved, ("split".into(), true, "shown".into()));
+
+        // The CHECK takes the collapsed value and refuses any other.
+        connection
+            .execute(
+                "UPDATE diff_view_settings SET large_diffs = 'collapsed'",
+                [],
+            )
+            .unwrap();
+        assert!(
+            connection
+                .execute("UPDATE diff_view_settings SET large_diffs = 'hidden'", [])
+                .is_err()
+        );
     }
 }

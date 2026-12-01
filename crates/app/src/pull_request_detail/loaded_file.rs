@@ -6,11 +6,8 @@ use qd_file_tree::{FileChange, FileFacets};
 use qd_github::PullRequestFile;
 use qd_syntax::DiffSyntax;
 
+use super::diff_size::DiffSize;
 use crate::diff_view::{DIFF_CHARACTER_WIDTH, gutter_width};
-
-/// Changed lines above which a file starts collapsed, so opening a pull
-/// request with a generated or vendored file stays quick.
-const LARGE_DIFF_LINES: usize = 400;
 
 /// A changed file with its diff built for the current settings. Fields are
 /// `Arc`s because each frame's `FileDiffView` owns what it draws.
@@ -171,9 +168,10 @@ impl LoadedFile {
         is_unchanged_move(&self.file)
     }
 
-    /// Whether the file is big enough to start collapsed.
-    pub fn is_large(&self) -> bool {
-        self.diff.changed_line_count() > LARGE_DIFF_LINES
+    /// How big the shown diff is: whether it starts folded can depend on
+    /// it, and hiding whitespace changes can make it smaller.
+    pub fn diff_size(&self) -> DiffSize {
+        DiffSize::of(self.diff.changed_line_count())
     }
 }
 

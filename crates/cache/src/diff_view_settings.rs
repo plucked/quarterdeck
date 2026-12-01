@@ -1,6 +1,6 @@
 use qd_diff::{ChangeHighlight, DiffOptions, WhitespaceMode};
 
-use crate::{DiffLayout, LineWrapping};
+use crate::{DiffLayout, LargeDiffs, LineWrapping};
 
 /// How file diffs are shown, saved across launches.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -11,6 +11,8 @@ pub struct DiffViewSettings {
     pub wrapping: LineWrapping,
     /// Open a comment on a double-click in a patch line. Off by default.
     pub double_click_to_comment: bool,
+    /// Whether files with large diffs start shown or collapsed. Shown by default.
+    pub large_diffs: LargeDiffs,
 }
 
 impl DiffViewSettings {

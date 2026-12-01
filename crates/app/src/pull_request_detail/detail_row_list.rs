@@ -10,6 +10,7 @@ use super::comment_placement::CommentPlacement;
 use super::detail_content::DetailContent;
 use super::detail_row::DetailRow;
 use super::diff_line_ref::DiffLineRef;
+use super::diff_size::DiffSize;
 use super::loaded_file::LoadedFile;
 use crate::diff_line_sides::line_number_on;
 use crate::diff_view::{FileDiffState, FileNote};
@@ -262,17 +263,23 @@ fn push_comment_rows(
 }
 
 /// The note a file shows in place of its lines, if any: a collapsed large
-/// file offers to expand; an expanded file without lines says why.
+/// or very large unviewed file offers to expand; an expanded file without
+/// lines says why.
 fn file_note(
     loaded: &LoadedFile,
     state: FileDiffState,
     settings: DiffViewSettings,
 ) -> Option<FileNote> {
     if state.is_collapsed {
-        let offers_expand = state.is_large && !state.is_viewed;
-        return offers_expand.then(|| FileNote::CollapsedLarge {
-            changed_lines: loaded.diff.changed_line_count(),
-        });
+        if state.is_viewed {
+            return None;
+        }
+        let changed_lines = loaded.diff.changed_line_count();
+        return match loaded.diff_size() {
+            DiffSize::Small => None,
+            DiffSize::Large => Some(FileNote::CollapsedLarge { changed_lines }),
+            DiffSize::Huge => Some(FileNote::CollapsedVeryLarge { changed_lines }),
+        };
     }
     // No patch: a move or copy without changes, else a binary or too large file.
     if loaded.file.patch.is_none() {
@@ -298,6 +305,8 @@ fn file_note(
 mod tests {
     use qd_diff::DiffOptions;
     use qd_github::PullRequestFile;
+
+    use qd_cache::LargeDiffs;
 
     use super::*;
     use crate::pull_request_detail::file_review_state::FileReviewState;
@@ -344,7 +353,7 @@ mod tests {
             loaded("b.bin", None),
             loaded("c.rs", Some(PATCH)),
         ];
-        let mut review = FileReviewState::for_loaded(&files, &[]);
+        let mut review = FileReviewState::for_loaded(&files, &[], LargeDiffs::Shown);
         review.set_viewed(&files[2], true);
         let members = [2, 0, 1];
         let settings = DiffViewSettings::default();
@@ -402,7 +411,7 @@ mod tests {
         use crate::pull_request_detail::group_diff::GroupDiff;
 
         let files = [loaded("a.rs", Some(PATCH)), loaded("b.rs", Some(PATCH))];
-        let mut review = FileReviewState::for_loaded(&files, &[]);
+        let mut review = FileReviewState::for_loaded(&files, &[], LargeDiffs::Shown);
         review.set_viewed(&files[1], true);
         let group = GroupDiff::for_members(&[1], &files, &review);
         let rows = DetailRowList::group(
@@ -432,7 +441,7 @@ mod tests {
         use crate::pull_request_detail::placed_card::PlacedCard;
 
         let files = [loaded("a.rs", Some(PATCH)), loaded("b.rs", Some(PATCH))];
-        let mut review = FileReviewState::for_loaded(&files, &[]);
+        let mut review = FileReviewState::for_loaded(&files, &[], LargeDiffs::Shown);
         let comments = CommentPlacement::build(
             &[PlacedCard {
                 card: CommentCard::Note(qd_cache::NoteId::generate()),
@@ -475,7 +484,7 @@ mod tests {
         use crate::pull_request_detail::group_diff::GroupDiff;
         use gpui::{ListOffset, px};
         let files = [loaded("a.rs", Some(PATCH)), loaded("b.rs", Some(PATCH))];
-        let review = FileReviewState::for_loaded(&files, &[]);
+        let review = FileReviewState::for_loaded(&files, &[], LargeDiffs::Shown);
         let build = |expanded| {
             DetailRowList::group(
                 &[0, 1],
@@ -514,7 +523,7 @@ mod tests {
     #[test]
     fn builds_unified_rows() {
         let files = [loaded("a.rs", Some(PATCH))];
-        let review = FileReviewState::for_loaded(&files, &[]);
+        let review = FileReviewState::for_loaded(&files, &[], LargeDiffs::Shown);
         let list = build(&files, &review, DiffViewSettings::default());
         assert_eq!(
             list.rows,
@@ -566,7 +575,7 @@ mod tests {
     #[test]
     fn builds_split_rows() {
         let files = [loaded("a.rs", Some(PATCH))];
-        let review = FileReviewState::for_loaded(&files, &[]);
+        let review = FileReviewState::for_loaded(&files, &[], LargeDiffs::Shown);
         let settings = DiffViewSettings {
             layout: DiffLayout::Split,
             ..DiffViewSettings::default()
@@ -584,7 +593,7 @@ mod tests {
     #[test]
     fn replace_file_shifts_later_files() {
         let files = [loaded("a.rs", Some(PATCH)), loaded("b.rs", Some(PATCH))];
-        let mut review = FileReviewState::for_loaded(&files, &[]);
+        let mut review = FileReviewState::for_loaded(&files, &[], LargeDiffs::Shown);
         let mut list = build(&files, &review, DiffViewSettings::default());
         let second_start = list.file_start(1).unwrap();
 
@@ -611,7 +620,7 @@ mod tests {
     #[test]
     fn hidden_files_have_no_rows() {
         let files = [loaded("a.rs", Some(PATCH)), loaded("b.rs", Some(PATCH))];
-        let review = FileReviewState::for_loaded(&files, &[]);
+        let review = FileReviewState::for_loaded(&files, &[], LargeDiffs::Shown);
         let changed = ChangedFiles::Loaded(files.to_vec());
         let build = |shown: &[bool]| {
             DetailRowList::build(&DetailContent {
@@ -643,7 +652,7 @@ mod tests {
         file.additions = 0;
         file.deletions = 0;
         let files = [LoadedFile::build(file, DiffOptions::default())];
-        let review = FileReviewState::for_loaded(&files, &[]);
+        let review = FileReviewState::for_loaded(&files, &[], LargeDiffs::Shown);
         let list = build(&files, &review, DiffViewSettings::default());
         assert!(list.rows.contains(&DetailRow::FileNote {
             file: 0,
@@ -657,7 +666,7 @@ mod tests {
         let mut file = (*loaded("new.rs", Some("@@ -0,0 +1,2 @@\n+a\n+b\n")).file).clone();
         file.status = "added".into();
         let files = [LoadedFile::build(file, DiffOptions::default())];
-        let review = FileReviewState::for_loaded(&files, &[]);
+        let review = FileReviewState::for_loaded(&files, &[], LargeDiffs::Shown);
         let list = build(&files, &review, DiffViewSettings::default());
         assert!(!list.rows.contains(&DetailRow::EndGap { file: 0 }));
     }
@@ -666,7 +675,7 @@ mod tests {
     #[test]
     fn binary_file_shows_note() {
         let files = [loaded("logo.png", None)];
-        let review = FileReviewState::for_loaded(&files, &[]);
+        let review = FileReviewState::for_loaded(&files, &[], LargeDiffs::Shown);
         let list = build(&files, &review, DiffViewSettings::default());
         assert!(list.rows.contains(&DetailRow::FileNote {
             file: 0,

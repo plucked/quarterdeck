@@ -48,7 +48,7 @@ pub(super) fn row_code_line(
 
 #[cfg(test)]
 mod tests {
-    use qd_cache::{DiffLayout, DiffViewSettings};
+    use qd_cache::{DiffLayout, DiffViewSettings, LargeDiffs};
     use qd_diff::DiffOptions;
     use qd_github::PullRequestFile;
 
@@ -74,7 +74,7 @@ mod tests {
             },
             DiffOptions::default(),
         )];
-        let review = FileReviewState::for_loaded(&files, &[]);
+        let review = FileReviewState::for_loaded(&files, &[], LargeDiffs::Shown);
         let changed = ChangedFiles::Loaded(files.clone());
         let shown = vec![true; files.len()];
         let rows = DetailRowList::build(&DetailContent {

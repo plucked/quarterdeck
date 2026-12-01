@@ -10,8 +10,14 @@ pub enum FileNote {
     /// Copied with its content unchanged; GitHub sends no patch for it.
     CopiedWithoutChanges,
     NoChanges,
-    /// A large file started collapsed; clicking the note expands it.
+    /// A large unviewed file is collapsed (by the Large diffs setting or by
+    /// hand); clicking the note expands it.
     CollapsedLarge {
+        changed_lines: usize,
+    },
+    /// A very large unviewed file is collapsed (it always starts so, or the
+    /// user folded it); clicking the note expands it.
+    CollapsedVeryLarge {
         changed_lines: usize,
     },
 }
@@ -28,11 +34,38 @@ impl FileNote {
             Self::CollapsedLarge { changed_lines } => {
                 format!("Large diff ({changed_lines} changed lines) — click to show")
             }
+            Self::CollapsedVeryLarge { changed_lines } => {
+                format!("Very large diff ({changed_lines} changed lines) — click to show")
+            }
         }
     }
 
     /// Whether clicking the note expands the file.
     pub fn is_expandable(self) -> bool {
-        matches!(self, Self::CollapsedLarge { .. })
+        matches!(
+            self,
+            Self::CollapsedLarge { .. } | Self::CollapsedVeryLarge { .. }
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both collapsed notes say how many lines the click shows.
+    #[test]
+    fn collapsed_notes_name_their_changed_lines() {
+        assert_eq!(
+            FileNote::CollapsedLarge { changed_lines: 424 }.message(),
+            "Large diff (424 changed lines) — click to show"
+        );
+        assert_eq!(
+            FileNote::CollapsedVeryLarge {
+                changed_lines: 21_000
+            }
+            .message(),
+            "Very large diff (21000 changed lines) — click to show"
+        );
     }
 }

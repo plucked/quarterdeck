@@ -1,10 +1,11 @@
 use gpui::{IntoElement, div, prelude::*};
-use qd_cache::{DiffLayout, DiffViewSettings, LineWrapping};
+use qd_cache::{DiffLayout, DiffViewSettings, LargeDiffs, LineWrapping};
 use qd_diff::{ChangeHighlight, WhitespaceMode};
 
 use super::setting_row::SettingRow;
 use crate::app_settings::AppSettings;
 use crate::controls::SegmentedControl;
+use crate::pull_request_detail::{HUGE_DIFF_LINES, LARGE_DIFF_LINES};
 
 /// File Diff preferences apply to every open diff as soon as they are chosen.
 pub fn render_file_diff_page(settings: DiffViewSettings) -> impl IntoElement {
@@ -77,6 +78,7 @@ pub fn render_file_diff_page(settings: DiffViewSettings) -> impl IntoElement {
                 },
             ),
         ))
+        .child(large_diffs_row(settings))
         .child(SettingRow::new(
             "Double-click to comment",
             "Open a comment by double-clicking a diff line. When off, double-click selects a word.",
@@ -91,6 +93,31 @@ pub fn render_file_diff_page(settings: DiffViewSettings) -> impl IntoElement {
                 },
             ),
         ))
+}
+
+/// The Large diffs row: whether files over [`LARGE_DIFF_LINES`] changed
+/// lines start shown or folded; over [`HUGE_DIFF_LINES`] they always fold.
+fn large_diffs_row(settings: DiffViewSettings) -> SettingRow {
+    SettingRow::new(
+        "Large diffs",
+        format!(
+            "Collapse starts files over {LARGE_DIFF_LINES} changed lines folded to their \
+             header, one click from showing. Files over {HUGE_DIFF_LINES} always start folded."
+        ),
+        diff_choice(
+            "large-diffs",
+            settings,
+            settings.large_diffs,
+            &[
+                ("Show", LargeDiffs::Shown),
+                ("Collapse", LargeDiffs::Collapsed),
+            ],
+            |settings, large_diffs| DiffViewSettings {
+                large_diffs,
+                ..settings
+            },
+        ),
+    )
 }
 
 /// Exclusive options for one diff setting: each `(label, value)` shows

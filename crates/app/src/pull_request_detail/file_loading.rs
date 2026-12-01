@@ -165,7 +165,11 @@ impl PullRequestDetail {
             fetched.head_sha.as_deref(),
             fetched.base_sha.as_deref(),
         );
-        self.file_review = FileReviewState::for_loaded(&fetched.files, &fetched.viewed_marks);
+        self.file_review = FileReviewState::for_loaded(
+            &fetched.files,
+            &fetched.viewed_marks,
+            self.diff_settings.large_diffs,
+        );
         self.viewed_scope = Some(fetched.scope);
         self.review.comments.notes = fetched.notes;
         self.review.comments.summary = fetched.summary.unwrap_or_default();
