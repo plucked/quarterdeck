@@ -5,3 +5,5 @@ Tests of the crate's public API: reading an agent's structured output into a che
 `run_guided_review.rs` drives a fake CLI through the real loopback MCP endpoint and verifies semantic repairs, sealed-receipt matching, exact process permissions, terminal and exit failures, output bounds, pipe cleanup, cancellation and endpoint shutdown.
 
 `run_brief_review.rs` applies the same real HTTP/fake CLI boundary to page-level anchor repair, incomplete-brief rejection, full report-artifact retention and failed completion. Pure draft tests validate detailed domain rules independently of the MCP transport.
+
+`run_prompt_filter.rs` drives a fake CLI through the real endpoint to repair a rejected mark, checks the chosen model's flag (no `--effort`), the workspace tools, the diffs-only folder's contents (hostile paths stay out), receipt matching, cancellation, and that the folder and endpoint are gone afterwards.
