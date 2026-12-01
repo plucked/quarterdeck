@@ -2,6 +2,7 @@ use gpui::Context;
 use qd_cache::FilesMode;
 
 use super::detail_mode::DetailMode;
+use super::diff_find_end::DiffFindEnd;
 use super::pull_request_detail::PullRequestDetail;
 use super::side_panel_tab::SidePanelTab;
 use super::walkthrough_item_id::WalkthroughItemId;
@@ -32,7 +33,7 @@ impl PullRequestDetail {
     /// Changes the active surface without discarding either review's disclosure or scroll state.
     pub(super) fn set_detail_mode(&mut self, mode: DetailMode, cx: &mut Context<Self>) {
         if self.brief().mode != mode {
-            self.diff_find = None;
+            self.end_diff_find(DiffFindEnd::ReviewChanged);
             self.clear_diff_selection();
             self.row_tops_width = None;
             self.selected_diff_file = None;

@@ -25,14 +25,8 @@ impl PullRequestDetail {
     }
 
     /// Targets the file the reader clicked or navigated to, even if several files fit on screen.
+    /// An open Find stays open: it searches every shown file.
     pub(super) fn select_diff_file(&mut self, file: usize) {
-        if self
-            .diff_find
-            .as_ref()
-            .is_some_and(|find| find.file != file)
-        {
-            self.diff_find = None;
-        }
         self.selected_diff_file = Some(file);
     }
 
@@ -61,21 +55,30 @@ impl PullRequestDetail {
         }
     }
 
-    /// The shown file after (or before) the current one, in this surface's reading order.
-    fn neighbour_file(&self, direction: FileDirection) -> Option<usize> {
+    /// The files this surface shows, in its reading order: a guided step's
+    /// members as authored, else every file the filters leave in the diff.
+    pub(super) fn shown_file_order(&self) -> Vec<usize> {
         let order = match self
             .walkthrough
             .selected_group
             .filter(|_| self.guided_diff_active())
         {
-            Some(id) => self.walkthrough.item(id)?.files.clone(),
+            Some(id) => self
+                .walkthrough
+                .item(id)
+                .map(|item| item.files.clone())
+                .unwrap_or_default(),
             None => (0..self.loaded_files().len()).collect(),
         };
-        let shown: Vec<usize> = order
+        order
             .into_iter()
             .filter(|file| self.rows().file_start(*file).is_some())
-            .collect();
-        neighbour_in_order(&shown, self.current_file(), direction)
+            .collect()
+    }
+
+    /// The shown file after (or before) the current one, in this surface's reading order.
+    fn neighbour_file(&self, direction: FileDirection) -> Option<usize> {
+        neighbour_in_order(&self.shown_file_order(), self.current_file(), direction)
     }
 
     /// Scrolls to the next shown file (`]`).

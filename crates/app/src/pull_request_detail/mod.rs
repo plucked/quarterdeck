@@ -51,8 +51,17 @@
 //! - `file_navigation.rs`: the current file, moving between files, collapsing and marking them viewed, sideways scrolling.
 //! - `file_direction.rs`: `FileDirection`, next or previous (file or stack layer).
 //! - `file_tree_actions.rs`: the side panel and its file tree: showing it, the filter, folders, showing a file in it.
-//! - `diff_find.rs`, `diff_find_matches.rs`: the file-scoped Find field and occurrences in displayed row order.
-//! - `diff_find_actions.rs`, `diff_find_rendering.rs`: finding, highlighting and navigating matches.
+//! - `diff_find.rs`: `DiffFind`, the open Find bar over every file of the shown diff, and its running `DiffFindSearch`.
+//! - `diff_find_matches.rs`: `DiffFindMatches`, the occurrences in the displayed code of every searched file, in diff order.
+//! - `diff_find_scope.rs`: `DiffFindScope`, the shown files in order with their diffs and the layout.
+//! - `scoped_file.rs`: `ScopedFile`, one file Find searches and the diff it shows.
+//! - `diff_find_order.rs`: `DiffFindOrder`, an occurrence's place in its file's diff (hunk, row, column, byte).
+//! - `diff_find_place.rs`: `DiffFindPlace`, where the reader is, to start a search from.
+//! - `place_in_file.rs`: `PlaceInFile`, where in one file (start, a row, end), from a row of its rows.
+//! - `diff_find_reveal.rs`: `DiffFindReveal`, how far Find goes to show a match (typing never unfolds).
+//! - `diff_find_start.rs`: `DiffFindStart`, which match a finished search selects and whether the diff scrolls.
+//! - `diff_find_end.rs`: `DiffFindEnd`, the only reasons the Find bar closes.
+//! - `diff_find_actions.rs`, `diff_find_rendering.rs`: finding, highlighting and navigating matches, expanding a collapsed file to show one.
 //! - `diff_selection_actions.rs`: selecting code in the diff with the mouse and copying it.
 //! - `row_rendering.rs`: renders the pane's layout and each diff row.
 //! - `row_height_estimate.rs`: where each row starts, estimated without layout, for the scrollbar.
@@ -185,8 +194,14 @@ mod detail_row;
 mod detail_row_list;
 mod diff_find;
 mod diff_find_actions;
+mod diff_find_end;
 mod diff_find_matches;
+mod diff_find_order;
+mod diff_find_place;
 mod diff_find_rendering;
+mod diff_find_reveal;
+mod diff_find_scope;
+mod diff_find_start;
 mod diff_line_ref;
 mod diff_selection;
 mod diff_selection_actions;
@@ -220,6 +235,7 @@ mod operation_status;
 mod parsed_description;
 mod pending_brief;
 mod pending_guided_review;
+mod place_in_file;
 mod placed_card;
 mod pull_request_actions;
 mod pull_request_detail;
@@ -229,6 +245,7 @@ mod review_job_error;
 mod review_pane;
 mod review_panel_rendering;
 mod review_save_actions;
+mod scoped_file;
 
 mod recheck_facts;
 mod recheck_failure;

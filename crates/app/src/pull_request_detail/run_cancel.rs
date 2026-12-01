@@ -1,11 +1,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Cancels an agent run when dropped: the run's blocking loops (the
-/// checkout's git, then the agent) look at the shared flag at least every
-/// 200 ms and stop their process (`SIGTERM`, then `SIGKILL` after 2 s). Held next to
-/// the run's task, so replacing or dropping the run also stops the process
-/// (dropping the task alone would leave it running).
+/// Cancels background work when dropped, by setting a flag the work looks
+/// at: an agent run's blocking loops (the checkout's git, then the agent)
+/// at least every 200 ms, stopping their process (`SIGTERM`, then `SIGKILL`
+/// after 2 s); a Find scan between files. Held next to the work's task, so
+/// replacing or dropping it also stops the work (dropping the task alone
+/// would leave a blocking loop running).
 pub struct RunCancel(Arc<AtomicBool>);
 
 impl RunCancel {

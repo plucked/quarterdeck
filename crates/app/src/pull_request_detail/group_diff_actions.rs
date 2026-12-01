@@ -54,8 +54,6 @@ impl PullRequestDetail {
         self.clear_diff_selection();
         self.row_tops_width = None;
         self.walkthrough.group_diff.replace_rows(rows);
-        if self.guided_diff_active() {
-            self.invalidate_diff_find();
-        }
+        self.invalidate_diff_find();
     }
 }

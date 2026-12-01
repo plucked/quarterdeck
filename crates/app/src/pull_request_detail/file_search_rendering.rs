@@ -2,6 +2,7 @@ use gpui::{
     AnyElement, Context, HighlightStyle, IntoElement, StyledText, div, prelude::*, px, uniform_list,
 };
 
+use super::diff_find_end::DiffFindEnd;
 use super::file_tree_rendering::render_file_icon;
 use super::navigation_file_target::NavigationFileTarget;
 use super::pull_request_detail::PullRequestDetail;
@@ -296,7 +297,7 @@ impl PullRequestDetail {
                         if detail.loaded_files().get(file).is_some_and(|loaded| {
                             std::sync::Arc::ptr_eq(&loaded.file, &changed_file)
                         }) {
-                            detail.diff_find = None;
+                            detail.end_diff_find(DiffFindEnd::TargetGone);
                             detail.focus_drawer.preview = Some(excerpt);
                             detail.set_detail_mode(mode, cx);
                             cx.notify();

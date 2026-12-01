@@ -55,9 +55,7 @@ impl PullRequestDetail {
             comments: &self.review.placement,
         });
         self.list.reset(self.rows.len());
-        if !self.guided_diff_active() {
-            self.invalidate_diff_find();
-        }
+        self.invalidate_diff_find();
         self.selected_diff_file = None;
         self.row_tops_width = None;
         self.refresh_tree_rows();
@@ -162,14 +160,7 @@ impl PullRequestDetail {
                 }
             }
         }
-        if !self.guided_diff_active()
-            && self
-                .diff_find
-                .as_ref()
-                .is_some_and(|find| find.file == file)
-        {
-            self.invalidate_diff_find();
-        }
+        self.invalidate_diff_find();
         self.refresh_tree_rows();
     }
 

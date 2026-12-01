@@ -10,6 +10,7 @@ use super::brief_key::BriefKey;
 use super::changed_files::ChangedFiles;
 use super::commit_check::CommitCheck;
 use super::context_loads::ContextLoads;
+use super::diff_find_end::DiffFindEnd;
 use super::fetch_changed_files::{FileSnapshot, fetch_changed_files};
 use super::fetch_combined_files::fetch_combined_files;
 use super::file_review_state::FileReviewState;
@@ -86,7 +87,7 @@ impl PullRequestDetail {
         self.file_review = FileReviewState::default();
         self.viewed_undo.clear();
         self.walkthrough = super::review_walkthrough::ReviewWalkthrough::default();
-        self.diff_find = None;
+        self.end_diff_find(DiffFindEnd::ReviewChanged);
         self.focus_drawer.reset_contents();
         self.file_tree.search = super::file_search::FileSearch::default();
         self.focus_drawer

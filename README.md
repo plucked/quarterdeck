@@ -41,7 +41,7 @@ A fast native macOS app for reviewing GitHub pull requests: the ones you opened 
 - Viewed marks also tick (or clear) the file's **Viewed** checkbox on GitHub, about a second after your last change, so a burst of marks or an Undo goes out together. This covers single pull requests and stack layers; combined reviews stay local, since their files belong to no single layer. Turn it off in Settings → GitHub → Viewed files. It only sends: marks you set on GitHub are not read back. If GitHub refuses, a short line under the viewed bar of that pull request says why, and where to switch sending off; it stays while the rest of that burst goes out, and goes once a later mark of that pull request goes through. If GitHub keeps asking to slow down, the waiting marks are dropped; the next one you set is sent again.
 - The top file's header stays visible while scrolling its diff, keeping its name, tree button and Viewed checkbox within reach.
 - A file path too long for its row keeps the file name whole: the folders give way first, shortened from the start (`…/widgets/gadget.rs`), and hovering the path shows it in full. This holds in diff headers, the content search preview and the Review tab's lists of drafts and local notes. A file moved without a new name shows only its old folder before the new path (`src/old/ → src/new/gadget.rs`).
-- Press ⌘F to find text in the current file’s diff, including added lines, removed lines and any context you’ve expanded. Return advances to the next match, Shift-Return goes back, and Escape closes Find.
+- Press ⌘F to find text in every file of the diff, including added lines, removed lines, any context you’ve expanded and files that are folded. Search starts where you are reading, and the bar shows the match count and which file the current match is in. Typing never unfolds a file: a match in a folded file is counted and can be the current one, but the diff only scrolls to matches it already shows. Return goes to the next match (into the next file when needed, unfolding a folded file; a viewed file stays viewed), and when the current match is still folded away it first shows that one. Shift-Return goes back, and Escape closes Find. In Guided review it searches the files of the current step; files hidden by filters or Hide viewed are left out.
 - Every file shows its diff, large ones included; viewed files start folded. To have files over 400 changed lines start folded to their header instead (one click shows them), choose **Settings → File Diff → Large diffs → Collapse**; the open review follows at once. Files over 20,000 changed lines (a lockfile, vendored or generated code) always start folded, so the review stays quick; one click shows them too.
 - Pull requests with more than 500 files try one diff download first, falling back to the paginated files API if GitHub has not prepared the diff yet. Pull requests beyond the API's 3,000-file limit still need a complete diff; an incomplete fallback is never saved as the full review.
 
@@ -148,7 +148,7 @@ bacon
 |---|---|
 | ⌘1 / ⌘2 / ⌘3 | Mine / To review / Others |
 | ⌘R | Refresh |
-| ⌘F | Find in the current file’s diff |
+| ⌘F | Find in the diff (every shown file) |
 | ] / [ | Next / previous file |
 | v | Mark the current file viewed and go to the next |
 | } / { | Next / previous stack layer |
