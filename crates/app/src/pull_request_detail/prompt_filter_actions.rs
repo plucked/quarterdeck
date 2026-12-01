@@ -188,7 +188,8 @@ impl PullRequestDetail {
     }
 
     /// Takes in a run's outcome while the detail shows what it shows now;
-    /// a new result starts its list at the top.
+    /// a new result starts its list at the top. A failed or cancelled run
+    /// keeps the instruction and the open drawer, so the reviewer can retry.
     pub(super) fn finish_prompt_filter(
         &mut self,
         run_id: &str,
@@ -213,10 +214,10 @@ impl PullRequestDetail {
         cx.notify();
     }
 
-    /// Clears the result without marking anything.
+    /// Clears the result without marking anything, and ends the filter's
+    /// interaction like Mark N viewed.
     pub(super) fn dismiss_prompt_filter(&mut self, cx: &mut Context<Self>) {
-        self.prompt_filter.dismiss();
-        cx.notify();
+        self.end_prompt_filter_interaction(cx);
     }
 
     /// How many matches "Mark N viewed" marks now.
@@ -231,8 +232,9 @@ impl PullRequestDetail {
     }
 
     /// Marks the result's unviewed, unchanged matches viewed in one bulk
-    /// action, so Undo and the GitHub viewed sync treat it like any other;
-    /// a result made for other files than those shown marks nothing.
+    /// action, so Undo and the GitHub viewed sync treat it like any other,
+    /// then ends the filter's interaction; a result made for other files
+    /// than those shown marks nothing.
     pub(super) fn apply_prompt_filter(&mut self, cx: &mut Context<Self>) {
         // Decide which files, only for the files the result was made for.
         let shown = self.prompt_filter_snapshot();
@@ -251,10 +253,22 @@ impl PullRequestDetail {
             return;
         }
 
-        // Mark them in one action, then say how many.
+        // Mark them in one action, then end the interaction.
         self.set_files_viewed(&indexes, true, cx);
-        if let Some(result) = self.prompt_filter.result.as_mut() {
-            result.marked = Some(indexes.len());
+        self.end_prompt_filter_interaction(cx);
+    }
+
+    /// What Mark N viewed and Dismiss both finish with: the result and the
+    /// instruction cleared, the drawer closed; the model stays, and the
+    /// footer's Undo still covers a marking.
+    fn end_prompt_filter_interaction(&mut self, cx: &mut Context<Self>) {
+        self.prompt_filter.clear_result();
+        self.prompt_filter.instruction = InstructionCheck::Empty;
+        self.focus_drawer
+            .prompt_input
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        if self.focus_drawer.open == OpenDrawer::PromptFilter {
+            self.focus_drawer.open = OpenDrawer::Closed;
         }
         cx.notify();
     }

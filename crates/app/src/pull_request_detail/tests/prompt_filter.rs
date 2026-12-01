@@ -9,7 +9,11 @@ use super::cached_review::{cached_services, pull_request};
 use crate::pull_request_detail::PullRequestDetail;
 use crate::pull_request_detail::candidate_file::CandidateFile;
 use crate::pull_request_detail::instruction_check::InstructionCheck;
+use crate::pull_request_detail::open_drawer::OpenDrawer;
 use crate::pull_request_detail::prompt_filter_result::PromptFilterResult;
+
+/// The instruction every scenario here types.
+const INSTRUCTION: &str = "Hide all files that only rename things";
 
 /// A file the run matched, unviewed when the result arrives.
 const RENAMED: &str = "src/widgets/gadget.rs";
@@ -119,14 +123,47 @@ fn finish_with_matches(detail: &Entity<PullRequestDetail>, cx: &mut TestAppConte
     });
 }
 
+/// Opens the prompt filter drawer, types the instruction and picks Opus,
+/// as a reviewer does before a run.
+fn open_with_instruction(detail: &Entity<PullRequestDetail>, cx: &mut TestAppContext) {
+    detail.update(cx, |detail, cx| {
+        detail.focus_drawer.open = OpenDrawer::PromptFilter;
+        detail.focus_drawer.prompt_input.update(cx, |input, cx| {
+            input.set_text(INSTRUCTION, cx);
+        });
+        detail.set_prompt_filter_model(ClaudeModel::Opus, cx);
+    });
+    cx.run_until_parked();
+    detail.update(cx, |detail, _| {
+        assert_eq!(detail.prompt_filter.instruction, InstructionCheck::Fits);
+    });
+}
+
+/// The filter's interaction is over: no result or count, an empty
+/// instruction, the drawer closed and the toggle no longer highlighted; the
+/// model stays.
+fn assert_interaction_ended(detail: &Entity<PullRequestDetail>, cx: &mut TestAppContext) {
+    detail.update(cx, |detail, cx| {
+        assert!(detail.prompt_filter.result.is_none());
+        assert_eq!(detail.prompt_filter_markable(), 0);
+        assert_eq!(detail.prompt_filter.instruction, InstructionCheck::Empty);
+        assert_eq!(detail.focus_drawer.prompt_input.read(cx).text(), "");
+        assert_eq!(detail.focus_drawer.open, OpenDrawer::Closed);
+        assert!(!detail.prompt_filter.is_running() && !detail.prompt_filter.has_result());
+        assert_eq!(detail.prompt_filter.model, ClaudeModel::Opus);
+    });
+}
+
 /// Applying a result marks the unviewed matches viewed in one action, so
-/// Hide viewed hides them and Undo brings back exactly those.
+/// Hide viewed hides them, ends the interaction (no result, an empty
+/// instruction, the drawer closed), and Undo brings back exactly those marks.
 #[gpui::test]
 fn applying_marks_the_matches_viewed_and_undo_restores_them(cx: &mut TestAppContext) {
     // A shown review with Hide viewed on and a result matching two of three files.
     let directory = tempfile::tempdir().unwrap();
     let detail = shown_review(cx, directory.path());
     detail.update(cx, PullRequestDetail::toggle_hide_viewed);
+    open_with_instruction(&detail, cx);
     finish_with_matches(&detail, cx);
     let markable = detail.update(cx, |detail, _| detail.prompt_filter_markable());
     assert_eq!(markable, 2);
@@ -139,24 +176,39 @@ fn applying_marks_the_matches_viewed_and_undo_restores_them(cx: &mut TestAppCont
     let markable = detail.update(cx, |detail, _| detail.prompt_filter_markable());
     assert_eq!(markable, 1);
 
-    // Apply: only the still unviewed match is marked, and the result says so.
+    // Apply: only the still unviewed match is marked, and the interaction ends.
     detail.update(cx, PullRequestDetail::apply_prompt_filter);
+    cx.run_until_parked();
     assert_eq!(shown_state(&detail, cx, RENAMED), (true, false));
     assert_eq!(shown_state(&detail, cx, FORMATTED), (true, false));
     assert_eq!(shown_state(&detail, cx, KEPT), (false, true));
-    detail.update(cx, |detail, _| {
-        let result = detail.prompt_filter.result.as_ref().unwrap();
-        assert_eq!(result.marked, Some(1));
-        assert_eq!(result.summary(), "Marked 1 viewed");
-        assert_eq!(detail.prompt_filter_markable(), 0);
-        assert!(!detail.prompt_filter.has_unapplied_result());
-    });
+    assert_interaction_ended(&detail, cx);
 
     // Undo restores the applied mark only; the hand mark stays.
     detail.update(cx, PullRequestDetail::undo_viewed_files);
     assert_eq!(shown_state(&detail, cx, RENAMED), (false, true));
     assert_eq!(shown_state(&detail, cx, FORMATTED), (true, false));
     assert_eq!(shown_state(&detail, cx, KEPT), (false, true));
+}
+
+/// Dismissing a result ends the interaction the same way without marking anything.
+#[gpui::test]
+fn dismissing_ends_the_interaction_without_marks(cx: &mut TestAppContext) {
+    // A typed instruction in the open drawer and a result matching two files.
+    let directory = tempfile::tempdir().unwrap();
+    let detail = shown_review(cx, directory.path());
+    open_with_instruction(&detail, cx);
+    finish_with_matches(&detail, cx);
+
+    // Dismiss.
+    detail.update(cx, PullRequestDetail::dismiss_prompt_filter);
+    cx.run_until_parked();
+
+    // Nothing was marked, and the interaction is over.
+    for filename in [RENAMED, FORMATTED, KEPT] {
+        assert_eq!(shown_state(&detail, cx, filename), (false, true));
+    }
+    assert_interaction_ended(&detail, cx);
 }
 
 /// A new load of the files (a new revision) drops the result, keeping the
@@ -168,7 +220,7 @@ fn a_new_revision_clears_the_result_but_keeps_the_choices(cx: &mut TestAppContex
     let detail = shown_review(cx, directory.path());
     detail.update(cx, |detail, cx| {
         detail.focus_drawer.prompt_input.update(cx, |input, cx| {
-            input.set_text("Hide all files that only rename things", cx);
+            input.set_text(INSTRUCTION, cx);
         });
         detail.set_prompt_filter_model(ClaudeModel::Opus, cx);
     });
@@ -201,10 +253,7 @@ fn a_new_revision_clears_the_result_but_keeps_the_choices(cx: &mut TestAppContex
         assert!(!detail.prompt_filter.is_running());
         assert_eq!(detail.prompt_filter.instruction, InstructionCheck::Fits);
         assert_eq!(detail.prompt_filter.model, ClaudeModel::Opus);
-        assert_eq!(
-            detail.focus_drawer.prompt_input.read(cx).text(),
-            "Hide all files that only rename things"
-        );
+        assert_eq!(detail.focus_drawer.prompt_input.read(cx).text(), INSTRUCTION);
     });
 
     // The old result put back by hand marks nothing: its commits are not shown.

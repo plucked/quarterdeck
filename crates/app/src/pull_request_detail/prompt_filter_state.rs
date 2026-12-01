@@ -35,11 +35,9 @@ impl PromptFilterState {
         self.run.is_some()
     }
 
-    /// Whether a result waits that the reviewer has neither applied nor dismissed.
-    pub fn has_unapplied_result(&self) -> bool {
-        self.result
-            .as_ref()
-            .is_some_and(|result| result.marked.is_none())
+    /// Whether a result waits for the reviewer: Mark N viewed and Dismiss both clear it.
+    pub fn has_result(&self) -> bool {
+        self.result.is_some()
     }
 
     /// Whether a click on Filter starts a run, with `loaded_files` loaded
@@ -58,7 +56,7 @@ impl PromptFilterState {
         self.run = Some(run);
         self.progress = None;
         self.error = None;
-        self.result = None;
+        self.clear_result();
     }
 
     /// Records `progress` of the run `run_id`; `false` when another run (or
@@ -118,8 +116,8 @@ impl PromptFilterState {
         self.error = None;
     }
 
-    /// Clears the result the reviewer dismissed.
-    pub fn dismiss(&mut self) {
+    /// Drops the result: marked, dismissed or no longer fitting the files.
+    pub fn clear_result(&mut self) {
         self.result = None;
     }
 
@@ -130,7 +128,7 @@ impl PromptFilterState {
         self.run = None;
         self.progress = None;
         self.error = None;
-        self.result = None;
+        self.clear_result();
     }
 }
 
@@ -271,10 +269,11 @@ mod tests {
         assert!(state.result.is_none());
     }
 
-    /// A failure shows its reason; a cancelled run shows nothing.
+    /// A failure shows its reason; a cancelled run shows nothing; both keep the instruction for a retry.
     #[test]
     fn failures_say_why_and_cancels_say_nothing() {
         let mut state = running("run-1");
+        state.instruction = InstructionCheck::Fits;
         assert!(state.finish_run(
             "run-1",
             Some(&snapshot()),
@@ -288,6 +287,8 @@ mod tests {
         assert!(state.error.is_none());
         assert!(state.finish_run("run-2", Some(&snapshot()), Err(AgentRunError::Cancelled)));
         assert!(state.error.is_none());
+        assert_eq!(state.instruction, InstructionCheck::Fits);
+        assert_eq!(state.start_decision(2, 1), PromptFilterStart::Start);
     }
 
     /// A new load stops the run and clears the result, keeping the instruction and the model.

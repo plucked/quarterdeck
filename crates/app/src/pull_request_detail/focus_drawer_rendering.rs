@@ -156,7 +156,7 @@ impl PullRequestDetail {
                     .when(
                         self.focus_drawer.open == OpenDrawer::PromptFilter
                             || self.prompt_filter.is_running()
-                            || self.prompt_filter.has_unapplied_result(),
+                            || self.prompt_filter.has_result(),
                         |button| button.bg(theme::selected()),
                     )
                     .hover(|style| style.bg(theme::hover()))

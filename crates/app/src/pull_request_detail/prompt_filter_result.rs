@@ -5,11 +5,10 @@ use super::loaded_file::LoadedFile;
 use super::matched_file::MatchedFile;
 use super::prompt_filter_snapshot::PromptFilterSnapshot;
 
-/// A finished prompt filter run the reviewer has not dismissed: the files
-/// it matched with their reasons, what it was made for, how many files it
-/// judged, the model that ran, what it cost, and how many files the
-/// reviewer marked viewed from it (`None` until they did). Nothing is
-/// applied without the reviewer's click.
+/// A finished prompt filter run waiting for the reviewer: the files it
+/// matched with their reasons, what it was made for, how many files it
+/// judged, the model that ran and what it cost. Nothing is applied without
+/// the reviewer's click, and Mark N viewed or Dismiss clears it.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PromptFilterResult {
     pub snapshot: PromptFilterSnapshot,
@@ -17,7 +16,6 @@ pub(super) struct PromptFilterResult {
     pub candidate_count: usize,
     pub model: ClaudeModel,
     pub cost_usd: Option<f64>,
-    pub marked: Option<usize>,
 }
 
 impl PromptFilterResult {
@@ -51,7 +49,6 @@ impl PromptFilterResult {
             candidate_count: candidates.len(),
             model,
             cost_usd,
-            marked: None,
         }
     }
 
@@ -75,12 +72,11 @@ impl PromptFilterResult {
         indexes
     }
 
-    /// The summary line: how many judged files match, or how many were marked viewed.
+    /// The summary line: how many judged files match.
     pub fn summary(&self) -> String {
-        match (self.marked, self.matches.len()) {
-            (Some(marked), _) => format!("Marked {marked} viewed"),
-            (None, 0) => "No files match".into(),
-            (None, matched) => format!("{matched} of {} files match", self.candidate_count),
+        match self.matches.len() {
+            0 => "No files match".into(),
+            matched => format!("{matched} of {} files match", self.candidate_count),
         }
     }
 
@@ -193,15 +189,13 @@ mod tests {
         assert_eq!(result.files_to_mark(&now, |_| false), [1, 0]);
     }
 
-    /// The summary counts matches of judged files, says when none match, and what was marked.
+    /// The summary counts matches of judged files and says when none match.
     #[test]
-    fn summary_says_what_matched_and_what_was_marked() {
+    fn summary_says_what_matched() {
         let files = [loaded("a.rs", "one"), loaded("b.rs", "two")];
-        let mut result = result_over(&files, &["a.rs"]);
+        let result = result_over(&files, &["a.rs"]);
         assert_eq!(result.summary(), "1 of 2 files match");
         assert_eq!(result.run_details(), "Sonnet · $0.25");
-        result.marked = Some(1);
-        assert_eq!(result.summary(), "Marked 1 viewed");
 
         let mut none = result_over(&files, &[]);
         none.cost_usd = None;
