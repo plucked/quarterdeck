@@ -74,6 +74,7 @@
 //! - `guided_review_guide.rs`, `run_guided_review.rs`: repair instructions and MCP-compatible Claude lifecycle.
 //! - `claude_model.rs`: `ClaudeModel`, the model a reviewer picks (Haiku, Sonnet, Opus, Fable) and its CLI alias.
 //! - `prompt_filter/`: the prompt filter draft: matches with reasons over frozen candidate paths, typed rejections, sealed receipts.
+//! - `escaped_path.rs`: a path as prompt text shows it, control characters escaped.
 //! - `prompt_filter_candidate.rs`: `PromptFilterCandidate`, a candidate path and its numbered diff.
 //! - `prompt_filter_prompt.rs`, `prompt_filter_prompt_message.rs`: `prompt_filter_prompt` and `PromptFilterPrompt`, the filter's user message (the reviewer's instruction last, fenced) and its candidates.
 //! - `prompt_filter_guide.rs`: the filter's instructions: conservative matching, untrusted data, dividing the work among subagents.
@@ -115,6 +116,7 @@ mod code_side;
 mod diagram_change;
 mod diagram_checks;
 mod edge_style;
+mod escaped_path;
 mod file_listing;
 mod find_claude;
 mod graph_edge;

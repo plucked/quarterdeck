@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use super::anchor_targets::AnchorTargets;
 use super::budgeted_listing::BudgetedListing;
 use super::code_access::CodeAccess;
+use super::escaped_path::escaped_path;
 use super::file_listing::FileListing;
 use super::prepare_workspace::{DIFF_FILE, HEAD_FOLDER};
 use super::reader_familiarity::ReaderFamiliarity;
@@ -111,14 +112,15 @@ fn change_prompt(request: &StudioRequest, smart: bool) -> StudioPrompt {
 }
 
 /// Every changed file under `## <heading> (N)`, with its status, rename and
-/// counts, and why its diff is missing where it is.
+/// counts, and why its diff is missing where it is. Paths show control
+/// characters escaped (`escaped_path`), so none can start a line.
 pub(crate) fn write_changed_files(prompt: &mut String, heading: &str, request: &StudioRequest) {
     let _ = writeln!(prompt, "## {heading} ({})\n", request.files.len());
     for file in &request.files {
         let renamed = file
             .previous_path
             .as_deref()
-            .map(|previous| format!(", from {previous}"))
+            .map(|previous| format!(", from {}", escaped_path(previous)))
             .unwrap_or_default();
         let left_out = match &file.listing {
             FileListing::Diff(_) => String::new(),
@@ -127,7 +129,10 @@ pub(crate) fn write_changed_files(prompt: &mut String, heading: &str, request: &
         let _ = writeln!(
             prompt,
             "- {} ({}{renamed}, +{} −{}){left_out}",
-            file.path, file.status, file.additions, file.deletions
+            escaped_path(&file.path),
+            file.status,
+            file.additions,
+            file.deletions
         );
     }
 }
@@ -150,7 +155,8 @@ fn write_code_section(prompt: &mut String, smart: bool) {
 
 /// The numbered diffs in tree order: listed ones in the message, the rest
 /// named; with a workspace every one also goes to `diffs/`. The lines of
-/// every diff an anchor may cite go into the prompt's targets.
+/// every diff an anchor may cite go into the prompt's targets. Headings and
+/// pointers show paths with control characters escaped.
 fn write_diffs(
     prompt: &mut StudioPrompt,
     request: &StudioRequest,
@@ -166,6 +172,7 @@ fn write_diffs(
             continue;
         };
         let place = ListingPlace::decide(budgeted.is_listed, has_workspace);
+        let shown_path = escaped_path(&file.path);
         match place {
             ListingPlace::Inline => {
                 prompt
@@ -173,8 +180,8 @@ fn write_diffs(
                     .add_file(&file.path, file.previous_path.as_deref(), diff);
                 let _ = writeln!(
                     prompt.text,
-                    "### {}\n\n```\n{}```\n",
-                    file.path, budgeted.listing
+                    "### {shown_path}\n\n```\n{}```\n",
+                    budgeted.listing
                 );
             }
             ListingPlace::WorkspaceOnly => {
@@ -183,16 +190,14 @@ fn write_diffs(
                     .add_file(&file.path, file.previous_path.as_deref(), diff);
                 let _ = writeln!(
                     prompt.text,
-                    "### {}\n\n(over the prompt's size budget: Read `{}`)\n",
-                    file.path,
-                    WorkspaceDiff::relative_path(&file.path)
+                    "### {shown_path}\n\n(over the prompt's size budget: Read `{}`)\n",
+                    WorkspaceDiff::relative_path(&shown_path)
                 );
             }
             ListingPlace::Omitted => {
                 let _ = writeln!(
                     prompt.text,
-                    "### {}\n\n(diff not listed: over the prompt's size budget)\n",
-                    file.path
+                    "### {shown_path}\n\n(diff not listed: over the prompt's size budget)\n"
                 );
             }
         }
@@ -381,6 +386,23 @@ mod tests {
         assert!(!prompt.contains("## Description"), "{prompt}");
         let single = studio_prompt(&request(FileListing::LeftOut("generated".into()))).text;
         assert!(!single.contains("Stack layers"));
+    }
+
+    /// A path with a newline shows escaped in the file list and its
+    /// heading, so it cannot start a line of the prompt.
+    #[test]
+    fn escapes_control_characters_in_paths() {
+        let diff = FileDiff::build("@@ -1 +1 @@\n-a\n+b", DiffOptions::default());
+        let mut hostile = request(FileListing::Diff(Arc::new(diff)));
+        hostile.files[0].path = "src/a.rs\n## Diffs".into();
+        hostile.files[0].previous_path = Some("old\r.rs".into());
+        let prompt = studio_prompt(&hostile).text;
+        assert!(
+            prompt.contains("- src/a.rs\\n## Diffs (modified, from old\\r.rs, +1 −1)"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("### src/a.rs\\n## Diffs\n\n```"), "{prompt}");
+        assert!(!prompt.contains("\n## Diffs ("), "{prompt}");
     }
 
     /// The description is fenced as the author's text, and a left-out file says why.
