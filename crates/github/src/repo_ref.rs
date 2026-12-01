@@ -13,6 +13,12 @@ impl RepoRef {
         format!("{}/{}", self.owner, self.name)
     }
 
+    /// Whether `other` names the same repository: GitHub's owner and
+    /// repository names ignore case.
+    pub fn is_same_as(&self, other: &RepoRef) -> bool {
+        self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
+    }
+
     /// Reads what a person types for a repository: `owner/name`, or a
     /// GitHub URL of it or of anything in it (`https://github.com/owner/name/pull/1`).
     /// `None` when no owner and name can be read.
@@ -96,6 +102,14 @@ mod tests {
         for text in ["", "a", "a/", "a b/c", "https://github.com/a"] {
             assert!(RepoRef::parse_input(text).is_none(), "{text}");
         }
+    }
+
+    /// Names differing only in case are the same repository.
+    #[test]
+    fn compares_names_ignoring_case() {
+        let repo = RepoRef::parse_input("Octo/Widgets").unwrap();
+        assert!(repo.is_same_as(&RepoRef::parse_input("octo/widgets").unwrap()));
+        assert!(!repo.is_same_as(&RepoRef::parse_input("octo/gadgets").unwrap()));
     }
 
     /// A URL without a `/repos/` path is rejected instead of guessed.

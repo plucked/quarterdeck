@@ -93,6 +93,34 @@ pub fn unix_seconds(timestamp: &str) -> Option<i64> {
     Some(days * DAY + hour * HOUR + minute * MINUTE + second)
 }
 
+/// Unix seconds as GitHub writes a time, `2026-10-21T09:59:57Z` (UTC): the
+/// inverse of [`unix_seconds`], for a time this app records beside GitHub's.
+pub fn github_timestamp(unix: i64) -> String {
+    let (days, seconds_of_day) = (unix.div_euclid(DAY), unix.rem_euclid(DAY));
+
+    // The civil date of a day count since 1970-01-01 (Howard Hinnant's algorithm).
+    let shifted_days = days + 719_468;
+    let era = shifted_days.div_euclid(146_097);
+    let day_of_era = shifted_days - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_from_march = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
+    let month = if month_from_march < 10 {
+        month_from_march + 3
+    } else {
+        month_from_march - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        seconds_of_day / HOUR,
+        seconds_of_day % HOUR / MINUTE,
+        seconds_of_day % MINUTE
+    )
+}
+
 /// `2026-10-21T09:59:57Z` as `21 Oct 2026`; anything else as given.
 pub fn short_date(timestamp: &str) -> String {
     let date = timestamp.get(..10).unwrap_or(timestamp);
@@ -129,6 +157,21 @@ mod tests {
         assert_eq!(unix_seconds("2026-11-05T14:23:10Z"), Some(1_793_888_590));
         assert_eq!(unix_seconds("2024-02-29T12:00:00Z"), Some(1_709_208_000));
         assert_eq!(unix_seconds("yesterday"), None);
+    }
+
+    /// Unix seconds write as GitHub's timestamps and read back the same.
+    #[test]
+    fn writes_github_timestamps() {
+        for timestamp in [
+            "1970-01-01T00:00:00Z",
+            "2024-02-29T12:00:00Z",
+            "2026-11-05T14:23:10Z",
+            "2026-12-31T23:59:59Z",
+            "2027-03-01T00:00:01Z",
+        ] {
+            let unix = unix_seconds(timestamp).unwrap();
+            assert_eq!(github_timestamp(unix), timestamp);
+        }
     }
 
     /// Ages read in the largest whole unit up to a few weeks, then as a date.

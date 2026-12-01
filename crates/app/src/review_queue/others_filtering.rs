@@ -180,6 +180,7 @@ mod tests {
             },
             html_url: String::new(),
             draft,
+            state: qd_github::PullRequestState::Open,
             created_at: String::new(),
             updated_at: updated_at.into(),
             branches: None,

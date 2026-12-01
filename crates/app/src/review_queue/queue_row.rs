@@ -31,28 +31,61 @@ pub enum QueueRow {
     /// Under a repository of the Others tab that shows no pull request: it
     /// has none open, or its filter hides them all.
     NothingShown(RepoRef),
+    /// A "Show owner/name#12 in To review" row of the search, by its index
+    /// in the search's tab targets.
+    TabTarget(usize),
+    /// An "Open owner/name#123" row of the search, by its index in the
+    /// search's targets.
+    OpenTarget(usize),
+    /// The header above the pull requests opened by number or link, how
+    /// many of them show, and whether the group is folded.
+    OpenedHeader {
+        pull_requests: usize,
+        is_collapsed: bool,
+    },
+    /// A pull request opened by number or link, by its index in the opened list.
+    Opened(usize),
+    /// The note of a tab whose list has no match for the typed search.
+    NoMatches,
 }
 
 impl QueueRow {
-    /// The rows for `list`, grouped by repository: each repository's header
-    /// (in the order of its most recently updated pull request, as the list
-    /// is sorted), then, unless it is collapsed, its pull requests in list
-    /// order. A stack's header takes the place of its first listed layer,
-    /// and its known layers follow bottom first unless it is collapsed. Layers
-    /// outside the list appear as context and do not count towards the queue.
+    /// The rows for all of `list`: [`Self::build_matching`] with every index.
     pub fn build_all(
         list: &[PullRequest],
         collapsed: &CollapsedGroups,
         trees: &QueueTrees,
     ) -> Vec<Self> {
+        let every_index: Vec<usize> = (0..list.len()).collect();
+        Self::build_matching(list, &every_index, collapsed, trees)
+    }
+
+    /// The rows for the pull requests of `list` at `shown` (indexes in list
+    /// order: all of them, or a search's matches), grouped by repository:
+    /// each repository's header (in the order of its most recently updated
+    /// shown pull request, as the list is sorted), then, unless it is
+    /// collapsed, its pull requests in list order. A stack's header takes
+    /// the place of its first shown layer, and its known layers follow
+    /// bottom first unless it is collapsed. Layers not shown appear as
+    /// context and do not count towards the queue. Rows index into `list`.
+    pub fn build_matching(
+        list: &[PullRequest],
+        shown: &[usize],
+        collapsed: &CollapsedGroups,
+        trees: &QueueTrees,
+    ) -> Vec<Self> {
         // The repositories in the order they first appear.
-        let repositories =
-            distinct_repositories(list.iter().map(|pull_request| &pull_request.repo));
+        let repositories = distinct_repositories(
+            shown
+                .iter()
+                .filter_map(|&index| list.get(index))
+                .map(|pull_request| &pull_request.repo),
+        );
 
         // Each one's header, then its rows.
         let mut rows = Vec::new();
         for repo in repositories {
-            let indexes = repository_indexes(list, repo);
+            let indexes = repository_indexes(list, shown, repo);
             let is_collapsed = collapsed.repositories.contains(repo);
             rows.push(repo_header(repo, &indexes, is_collapsed, None));
             if !is_collapsed {
@@ -64,11 +97,13 @@ impl QueueRow {
 
     /// The rows of the Others tab: every repository of `repositories`, in
     /// that order, even when it shows nothing (so its filter stays within
-    /// reach): its header, its filter when open, then its pull requests in
-    /// `shown` (already filtered) grouped like [`Self::build_all`], or a
-    /// note that none shows. A collapsed repository shows its header alone.
+    /// reach): its header, its filter when open, then its pull requests of
+    /// `list` (what the filters pass) at `shown` grouped like
+    /// [`Self::build_matching`], or a note that none shows. A collapsed
+    /// repository shows its header alone.
     pub fn build_others(
-        shown: &[PullRequest],
+        list: &[PullRequest],
+        shown: &[usize],
         repositories: &[OthersRepository],
         collapsed: &CollapsedGroups,
         trees: &QueueTrees,
@@ -76,7 +111,7 @@ impl QueueRow {
         let mut rows = Vec::new();
         for repository in repositories {
             let repo = &repository.repo;
-            let indexes = repository_indexes(shown, repo);
+            let indexes = repository_indexes(list, shown, repo);
             let is_collapsed = collapsed.repositories.contains(repo);
             rows.push(repo_header(
                 repo,
@@ -93,8 +128,25 @@ impl QueueRow {
             if indexes.is_empty() {
                 rows.push(Self::NothingShown(repo.clone()));
             } else {
-                rows.extend(repository_rows(shown, &indexes, &collapsed.stacks, trees));
+                rows.extend(repository_rows(list, &indexes, &collapsed.stacks, trees));
             }
+        }
+        rows
+    }
+
+    /// The Opened group atop every tab: its header (with how many of
+    /// `shown`, indexes in the opened list, show), then, unless folded, a
+    /// row each; nothing when none shows.
+    pub fn build_opened(shown: &[usize], is_collapsed: bool) -> Vec<Self> {
+        if shown.is_empty() {
+            return Vec::new();
+        }
+        let mut rows = vec![Self::OpenedHeader {
+            pull_requests: shown.len(),
+            is_collapsed,
+        }];
+        if !is_collapsed {
+            rows.extend(shown.iter().map(|&index| Self::Opened(index)));
         }
         rows
     }
@@ -107,17 +159,26 @@ impl QueueRow {
             Self::RepoHeader(_)
             | Self::StackHeader(_)
             | Self::OthersFilter(_)
-            | Self::NothingShown(_) => None,
+            | Self::NothingShown(_)
+            | Self::TabTarget(_)
+            | Self::OpenTarget(_)
+            | Self::OpenedHeader { .. }
+            | Self::Opened(_)
+            | Self::NoMatches => None,
         }
     }
 }
 
-/// The indexes in `list` of `repo`'s pull requests, in list order.
-fn repository_indexes(list: &[PullRequest], repo: &RepoRef) -> Vec<usize> {
-    list.iter()
-        .enumerate()
-        .filter(|(_, pull_request)| &pull_request.repo == repo)
-        .map(|(index, _)| index)
+/// The indexes among `shown` (indexes in `list`; one past its end is
+/// skipped) of `repo`'s pull requests, in order.
+fn repository_indexes(list: &[PullRequest], shown: &[usize], repo: &RepoRef) -> Vec<usize> {
+    shown
+        .iter()
+        .copied()
+        .filter(|&index| {
+            list.get(index)
+                .is_some_and(|pull_request| &pull_request.repo == repo)
+        })
         .collect()
 }
 
@@ -219,6 +280,7 @@ mod tests {
             },
             html_url: String::new(),
             draft: false,
+            state: qd_github::PullRequestState::Open,
             created_at: String::new(),
             updated_at: String::new(),
             branches: None,
@@ -376,6 +438,7 @@ mod tests {
         let repositories = [repository("web", true), repository("api", false)];
         let rows = QueueRow::build_others(
             &shown,
+            &[0],
             &repositories,
             &CollapsedGroups::default(),
             &QueueTrees::build(&shown, &HashMap::new()),
@@ -590,5 +653,64 @@ mod tests {
         assert_eq!(path[0].base_sha, "trunk-commit");
         assert_eq!(path[1].head_sha, "head-40");
         assert!(child.stack.is_none());
+    }
+
+    /// The Opened group is a header and its rows, folded to the header
+    /// alone, and missing when none shows.
+    #[test]
+    fn opened_group_rows() {
+        assert_eq!(
+            QueueRow::build_opened(&[2, 0], false),
+            [
+                QueueRow::OpenedHeader {
+                    pull_requests: 2,
+                    is_collapsed: false
+                },
+                QueueRow::Opened(2),
+                QueueRow::Opened(0),
+            ]
+        );
+        assert_eq!(
+            QueueRow::build_opened(&[2, 0], true),
+            [QueueRow::OpenedHeader {
+                pull_requests: 2,
+                is_collapsed: true
+            }]
+        );
+        assert_eq!(QueueRow::build_opened(&[], false), Vec::<QueueRow>::new());
+    }
+
+    /// A search narrowing a stack to one layer keeps the whole stack, the
+    /// others dimmed, and the repository counts only the match: the trees
+    /// come from the whole lists, the rows from the matches.
+    #[test]
+    fn filtered_stack_keeps_its_other_layers_as_context() {
+        let all = [
+            pull_request(10, Some((9, 1))),
+            pull_request(11, Some((9, 2))),
+            pull_request(12, None),
+        ];
+        let trees = QueueTrees::build(&all, &HashMap::new());
+        let rows = QueueRow::build_matching(&all, &[1], &CollapsedGroups::default(), &trees);
+        let key = StackKey::of(&all[0]).unwrap();
+        assert!(matches!(&rows[0], QueueRow::RepoHeader(group) if group.pull_requests == 1));
+        assert!(
+            matches!(&rows[1], QueueRow::StackHeader(group) if group.listed == 1 && group.size == 3)
+        );
+        assert_eq!(
+            rows[2..],
+            [
+                QueueRow::Layer {
+                    key: key.clone(),
+                    entry: 0,
+                    listed: None
+                },
+                QueueRow::Layer {
+                    key,
+                    entry: 1,
+                    listed: Some(1)
+                },
+            ]
+        );
     }
 }

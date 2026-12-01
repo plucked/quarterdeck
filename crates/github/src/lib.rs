@@ -23,6 +23,10 @@
 //! - `other_pull_requests_update.rs`: `OtherPullRequestsUpdate`, what one repository's sync found and where the next starts.
 //! - `repository_request.rs`: `GitHubClient::repository`, checks a repository exists.
 //! - `pull_request.rs`: `PullRequest`, the normalized pull request.
+//! - `pull_request_state.rs`: `PullRequestState`, open, closed or merged.
+//! - `reported_state.rs`: `ReportedState`, a state as one source reported it, and what a list may change of a known one.
+//! - `listing_decision.rs`: `ListingDecision`, take a list's copy or keep the known state and `updated_at`.
+//! - `pull_request_reference.rs`: `PullRequestReference`, a pull request as a person types or pastes it: a number, `owner/name#number` or a link.
 //! - `pull_request_file.rs`: `PullRequestFile`, one changed file with its patch.
 //! - `search_issue.rs`: the issue shape the search API returns for a pull request.
 //! - `search_response.rs`: the envelope around search results.
@@ -52,7 +56,7 @@
 //! - `review_queries.rs`: the GraphQL texts of reviewing and their answers.
 //! - `review_requests.rs`: `GitHubClient`'s review calls: state, submit, edit, delete, resolve.
 //! - `merge_method.rs`: `MergeMethod`, merge commit, squash or rebase.
-//! - `merge_options.rs`: `MergeOptions`, what merging or closing can do now, with its parts.
+//! - `merge_options.rs`: `MergeOptions`, what merging or closing can do now, with its parts (its state is a `PullRequestState`).
 //! - `merge_outcome.rs`: `MergeOutcome`, how an asynchronous merge ended or that it runs.
 //! - `merge_queries.rs`: the merge options query and the asynchronous merge answers.
 //! - `pull_request_requests.rs`: `GitHubClient`'s merge, close and branch deletion calls.
@@ -98,6 +102,7 @@ mod keychain_token;
 mod label;
 mod layer_conflicts_query;
 mod line_side;
+mod listing_decision;
 mod merge_conflict;
 mod merge_method;
 mod merge_options;
@@ -112,12 +117,15 @@ mod pull_request_branches;
 mod pull_request_checks;
 mod pull_request_file;
 mod pull_request_lookup_query;
+mod pull_request_reference;
 mod pull_request_requests;
 mod pull_request_review_state;
 mod pull_request_revision;
 mod pull_request_stack;
+mod pull_request_state;
 mod rate_limit;
 mod repo_ref;
+mod reported_state;
 mod repository_request;
 mod resolve_token;
 mod resolved_token;
@@ -162,22 +170,24 @@ pub use github_error::GitHubError;
 pub use keychain_token::{delete_stored_token, store_token};
 pub use label::Label;
 pub use line_side::LineSide;
+pub use listing_decision::ListingDecision;
 pub use merge_conflict::{ConflictLocation, MergeConflict};
 pub use merge_method::MergeMethod;
-pub use merge_options::{
-    MergeOptions, MergePermissions, MergeQueueState, MergeReadiness, PullRequestState,
-};
+pub use merge_options::{MergeOptions, MergePermissions, MergeQueueState, MergeReadiness};
 pub use merge_outcome::MergeOutcome;
 pub use other_pull_requests_update::OtherPullRequestsUpdate;
 pub use pull_request::PullRequest;
 pub use pull_request_branches::PullRequestBranches;
 pub use pull_request_checks::{CheckDetails, PullRequestChecks};
 pub use pull_request_file::PullRequestFile;
+pub use pull_request_reference::PullRequestReference;
 pub use pull_request_review_state::PullRequestReviewState;
 pub use pull_request_revision::PullRequestRevision;
 pub use pull_request_stack::PullRequestStack;
+pub use pull_request_state::PullRequestState;
 pub use rate_limit::{RateLimit, RateLimitResource};
 pub use repo_ref::RepoRef;
+pub use reported_state::ReportedState;
 pub use resolve_token::resolve_token;
 pub use resolved_token::ResolvedToken;
 pub use review_event::ReviewEvent;

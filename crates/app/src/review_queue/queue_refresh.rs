@@ -11,6 +11,7 @@ use super::fetch_queue_lists::{
 };
 use super::github_access::GitHubAccess;
 use super::hidden_branches::without_hidden_branches;
+use super::listed_copy::{keep_known_states, listed_copy};
 use super::queue_lists::QueueLists;
 use super::refresh_follow_up::RefreshFollowUp;
 use super::refresh_outcome::RefreshOutcome;
@@ -51,7 +52,13 @@ impl ReviewQueue {
         self.refreshed_version = RefreshedVersion::Unchanged;
         self.refresh_status = RefreshStatus::Refreshing;
         cx.notify();
+        // A merge or close done here is cached before the lists that may still list it open.
+        let finished_write = self.finished_write_task.take();
         self.refresh_task = Some(cx.spawn(async move |queue, cx| {
+            if let Some(finished_write) = finished_write {
+                finished_write.await;
+            }
+
             // The viewer's own lists and every stack first, off the main thread
             // (every call blocks), so they show without waiting for others'.
             let own_client = client.clone();
@@ -127,7 +134,7 @@ impl ReviewQueue {
 
     /// Shows the viewer's refreshed own lists, with the stacks just read
     /// filled into the Others list known so far; the refresh goes on.
-    fn show_own_lists(&mut self, own: OwnLists, cx: &mut Context<Self>) {
+    pub(super) fn show_own_lists(&mut self, own: OwnLists, cx: &mut Context<Self>) {
         if let Some(error) = &own.details_error {
             eprintln!("branches and stacks: keeping the last known ones: {error}");
         }
@@ -139,13 +146,14 @@ impl ReviewQueue {
                 review_requested: own.review_requested,
                 reviewed: own.reviewed,
                 others,
+                opened: self.fetched.opened.clone(),
             },
             cx,
         );
     }
 
     /// Shows others' refreshed pull requests and ends the refresh.
-    fn show_others(&mut self, others: FetchedOthers, cx: &mut Context<Self>) {
+    pub(super) fn show_others(&mut self, others: FetchedOthers, cx: &mut Context<Self>) {
         self.others_tab_mut().set_error(others.error);
         self.others_tab_mut().set_synced_until(others.synced_until);
         let lists = QueueLists {
@@ -153,6 +161,7 @@ impl ReviewQueue {
             review_requested: std::mem::take(&mut self.fetched.review_requested),
             reviewed: std::mem::take(&mut self.fetched.reviewed),
             others: others.pull_requests,
+            opened: std::mem::take(&mut self.fetched.opened),
         };
         self.replace_lists(lists, cx);
         self.finish_refresh(None, others.throttle, cx);
@@ -161,7 +170,8 @@ impl ReviewQueue {
     /// Ends a refresh: says why it failed (`failure`), holds the next one
     /// back while GitHub refuses requests (`throttle`, or the failure's:
     /// until a used-up budget refills, as long as GitHub asked, or a minute
-    /// when it did not say), asks what `RefreshFollowUp` says, then runs a
+    /// when it did not say), asks what `RefreshFollowUp` says (and, when it
+    /// asks anything, re-reads an opened selection not read this session), then runs a
     /// refresh asked for meanwhile or arms the timed one.
     fn finish_refresh(
         &mut self,
@@ -205,6 +215,14 @@ impl ReviewQueue {
                 self.refresh_stacks(cx);
                 self.detail()
                     .update(cx, PullRequestDetail::recheck_shown_revision);
+            }
+        }
+
+        // An opened selection not read this session (restored at launch) is read once now.
+        match follow_up {
+            RefreshFollowUp::Nothing => {}
+            RefreshFollowUp::Stacks | RefreshFollowUp::StacksAndShownRevision => {
+                self.reread_selected_opened(cx);
             }
         }
 
@@ -253,8 +271,12 @@ impl ReviewQueue {
 
     /// Replaces the lists after a refresh (or a change of the hidden branch
     /// rules), keeping the selection where the pull request is still shown
-    /// (or was opened from a stack).
-    pub(super) fn replace_lists(&mut self, fetched: QueueLists, cx: &mut Context<Self>) {
+    /// (or was opened from a stack or by number). An opened pull request a
+    /// tab now shows leaves the Opened group, one a list holds without a
+    /// row stays there in the list's version (saved when that changed).
+    pub(super) fn replace_lists(&mut self, mut fetched: QueueLists, cx: &mut Context<Self>) {
+        // A merge or close known here outlives a lagging list's open copy, in the rows too.
+        keep_known_states(&mut fetched, &self.fetched);
         self.hidden_branch_rules = AppSettings::hidden_branch_rules(cx).to_vec();
         let lists = without_hidden_branches(&fetched, &self.hidden_branch_rules);
         self.fetched = fetched;
@@ -271,12 +293,18 @@ impl ReviewQueue {
         let lists_changed = self.lists != lists;
         self.lists = lists;
         // Relative date filters can change the sidebar even when GitHub returns identical lists.
-        let others_changed = self.update_others_shown();
+        let others_changed = self.update_shown_lists();
+
+        // What the tabs show now decides which opened ones leave the group.
+        let opened_changed = self.reconcile_opened(cx);
+        if opened_changed {
+            self.update_search();
+        }
         if lists_changed {
             self.trees = super::queue_trees::QueueTrees::build(self.lists.iter(), &self.stacks);
             self.request_author_avatars(cx);
         }
-        if lists_changed || others_changed {
+        if lists_changed || others_changed || opened_changed {
             self.rebuild_rows();
         }
 
@@ -290,12 +318,21 @@ impl ReviewQueue {
             }
             SelectionAfterRefresh::Unchanged => self.sync_review_path(cx),
             SelectionAfterRefresh::Refreshed(pull_request) => {
-                // A newer `updated_at` makes the detail ask for the commits itself.
+                // A lagging list never undoes a merge or close known here.
+                let pull_request = match &self.selected {
+                    Some(known) => listed_copy(known, pull_request),
+                    None => pull_request.clone(),
+                };
+                // A newer `updated_at` (of the copy kept) makes the detail ask for the commits itself.
                 self.refreshed_version = self
                     .refreshed_version
-                    .after_listing(self.selected.as_ref(), pull_request);
-                let pull_request = pull_request.clone();
-                self.set_selected(Some(pull_request), SelectionOrigin::Listed, None, cx);
+                    .after_listing(self.selected.as_ref(), &pull_request);
+                // An opened one a list holds without a row stays the opened one.
+                let origin = match self.lists.find_opened(pull_request.id) {
+                    Some(_) => SelectionOrigin::Opened,
+                    None => SelectionOrigin::Listed,
+                };
+                self.set_selected(Some(pull_request), origin, None, cx);
             }
         }
 

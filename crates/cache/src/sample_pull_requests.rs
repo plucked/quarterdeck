@@ -1,9 +1,9 @@
 //! Sample GitHub data the crate's tests store and read back.
 
-use qd_github::{PullRequest, PullRequestFile, RepoRef, User};
+use qd_github::{PullRequest, PullRequestFile, PullRequestState, RepoRef, User};
 
 /// Pull request `id` (its number the same) in `a/b` by `octo`, titled
-/// `PR {id}`, last updated at `updated_at`; without a body, branches, a
+/// `PR {id}`, open, last updated at `updated_at`; without a body, branches, a
 /// review, labels or a stack.
 pub(crate) fn sample_pull_request(id: u64, updated_at: &str) -> PullRequest {
     PullRequest {
@@ -21,6 +21,7 @@ pub(crate) fn sample_pull_request(id: u64, updated_at: &str) -> PullRequest {
         },
         html_url: String::new(),
         draft: false,
+        state: PullRequestState::Open,
         created_at: "2026-01-01T00:00:00Z".into(),
         updated_at: updated_at.into(),
         branches: None,

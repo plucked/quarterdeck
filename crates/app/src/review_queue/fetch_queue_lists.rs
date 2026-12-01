@@ -55,7 +55,7 @@ pub struct RefreshInput {
     pub others_synced_until: HashMap<RepoRef, String>,
 }
 
-/// The cached lists, read at startup.
+/// The cached lists, read at startup (the opened ones too).
 pub fn read_cached_lists(cache: &SharedCache) -> anyhow::Result<QueueLists> {
     let cache = cache.lock();
     Ok(QueueLists {
@@ -63,6 +63,7 @@ pub fn read_cached_lists(cache: &SharedCache) -> anyhow::Result<QueueLists> {
         review_requested: cache.list(PullRequestListKey::REVIEW_REQUESTED)?,
         reviewed: cache.list(PullRequestListKey::REVIEWED)?,
         others: cache.list(PullRequestListKey::OTHERS)?,
+        opened: cache.list(PullRequestListKey::OPENED)?,
     })
 }
 

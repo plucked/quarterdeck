@@ -1,4 +1,4 @@
-use crate::MergeMethod;
+use crate::{MergeMethod, PullRequestState};
 
 /// What merging or closing a pull request can do right now, as GitHub
 /// reports it: its state, whether it merges cleanly, the methods the
@@ -32,14 +32,6 @@ pub enum MergeQueueState {
     Available,
     /// The pull request waits in the merge queue.
     Queued,
-}
-
-/// Whether a pull request is open, closed or merged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PullRequestState {
-    Open,
-    Closed,
-    Merged,
 }
 
 /// Whether the pull request can be merged now (GitHub's

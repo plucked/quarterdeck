@@ -7,6 +7,24 @@ use crate::{GitHubClient, GitHubError, MergeMethod, MergeOptions, MergeOutcome, 
 /// The API version of the asynchronous merge endpoints.
 const ASYNC_MERGE_API_VERSION: &str = "2026-03-10";
 
+/// The part of `PATCH …/pulls/{n}`'s answer (the pull request as closed)
+/// a close reports: when GitHub recorded it.
+#[derive(serde::Deserialize)]
+struct ClosedPullRequest {
+    #[serde(default)]
+    updated_at: Option<String>,
+}
+
+impl ClosedPullRequest {
+    /// When a close's `answer` says GitHub recorded it; `None` when it does
+    /// not say (the close itself succeeded all the same).
+    fn recorded_at(answer: &str) -> Option<String> {
+        serde_json::from_str::<Self>(answer)
+            .ok()
+            .and_then(|closed| closed.updated_at)
+    }
+}
+
 impl GitHubClient {
     /// What merging or closing pull request `number` can do now: one GraphQL request.
     pub fn merge_options(&self, repo: &RepoRef, number: u64) -> Result<MergeOptions, GitHubError> {
@@ -61,15 +79,21 @@ impl GitHubClient {
         Ok(response.into_outcome())
     }
 
-    /// Closes pull request `number` without merging it.
-    pub fn close_pull_request(&self, repo: &RepoRef, number: u64) -> Result<(), GitHubError> {
+    /// Closes pull request `number` without merging it; returns when GitHub
+    /// says that happened (the closed pull request's `updated_at`), `None`
+    /// when its answer does not say: a 2xx answer is a close all the same.
+    pub fn close_pull_request(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+    ) -> Result<Option<String>, GitHubError> {
         let url = format!("{}/pulls/{number}", repo.api_url());
-        self.send_json(
+        let answer = self.send_json(
             self.agent().patch(&url),
             &serde_json::json!({ "state": "closed" }),
             crate::github_client::API_VERSION,
         )?;
-        Ok(())
+        Ok(ClosedPullRequest::recorded_at(&answer))
     }
 
     /// Deletes branch `branch` of `repo`.
@@ -107,6 +131,24 @@ fn branch_ref_url(repo: &RepoRef, branch: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A close's answer (the closed pull request) reads as its `updated_at`;
+    /// one without it, or no JSON at all, as unknown (not as a failure).
+    #[test]
+    fn reads_when_a_close_was_recorded() {
+        let answer = r#"{"number": 12, "state": "closed",
+            "closed_at": "2026-12-01T10:00:00Z", "updated_at": "2026-12-01T10:00:01Z"}"#;
+        assert_eq!(
+            ClosedPullRequest::recorded_at(answer).as_deref(),
+            Some("2026-12-01T10:00:01Z")
+        );
+        assert_eq!(
+            ClosedPullRequest::recorded_at(r#"{"number": 12, "state": "closed"}"#),
+            None
+        );
+        assert_eq!(ClosedPullRequest::recorded_at(""), None);
+    }
+
     #[test]
     fn deletion_uses_the_entire_checked_branch_name() {
         let repo = RepoRef::parse_input("owner/repo").unwrap();

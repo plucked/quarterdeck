@@ -169,7 +169,8 @@ impl TextArea {
         window.focus(&self.focus);
     }
 
-    pub(super) fn is_focused(&self, window: &Window) -> bool {
+    /// Whether the keys go to it.
+    pub fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
     }
 

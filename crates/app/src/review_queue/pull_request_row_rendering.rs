@@ -1,12 +1,12 @@
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 use qd_cache::QueueTab;
-use qd_github::{PullRequest, PullRequestBranches};
+use qd_github::{PullRequest, PullRequestBranches, PullRequestState};
 
 use super::ReviewQueue;
 use super::review_verdict_badge::ReviewVerdictBadge;
 use super::sidebar_rendering::{render_meta, row_frame};
 use crate::avatar_images::Avatar;
-use crate::controls::Pill;
+use crate::controls::{Pill, TextTooltip};
 use crate::display_text::relative_age;
 use crate::theme;
 
@@ -18,59 +18,101 @@ const BRIEF_MARK_SIZE: f32 = 11.;
 const ROW_AVATAR_SIZE: f32 = 14.;
 /// Space above the state ring, so it sits level with the title's first line.
 const STATE_RING_TOP: f32 = 4.;
+/// The side of an opened row's remove button.
+const REMOVE_BUTTON_SIZE: f32 = 18.;
 
-/// Whether a pull request is ready for review or still a draft, as its
-/// sidebar row shows it.
+/// Where a pull request row's pull request is, which decides what a click
+/// does and whether it can be removed.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum PullRequestState {
-    Open,
-    Draft,
+pub(super) enum RowSource {
+    /// In the shown tab's list, at this index: a click selects it.
+    Shown(usize),
+    /// In the Opened group, by its id (the group can change between a
+    /// frame and a click): a click selects it (and may re-read it), its ×
+    /// takes it out of the group.
+    Opened(u64),
 }
 
-impl PullRequestState {
+/// Where a pull request stands, as its sidebar row shows it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowState {
+    Open,
+    Draft,
+    Closed,
+    Merged,
+}
+
+impl RowState {
     fn of(pull_request: &PullRequest) -> Self {
-        if pull_request.draft {
-            Self::Draft
-        } else {
-            Self::Open
+        match (pull_request.state, pull_request.draft) {
+            (PullRequestState::Merged, _) => Self::Merged,
+            (PullRequestState::Closed, _) => Self::Closed,
+            (PullRequestState::Open, true) => Self::Draft,
+            (PullRequestState::Open, false) => Self::Open,
         }
     }
 
-    /// The ring before the title: green when open, grey for a draft.
+    /// The ring before the title: green when open, grey for a draft, the
+    /// merged tint when merged, the danger color when closed.
     fn ring_color(self) -> gpui::Rgba {
         match self {
             Self::Open => theme::success(),
             Self::Draft => theme::subtle(),
+            Self::Closed => theme::danger(),
+            Self::Merged => theme::merged(),
         }
     }
 
     /// A draft's title reads quieter.
     fn title_color(self) -> gpui::Rgba {
         match self {
-            Self::Open => theme::text(),
+            Self::Open | Self::Closed | Self::Merged => theme::text(),
             Self::Draft => theme::muted(),
+        }
+    }
+
+    /// The pill in the metadata line: Draft, Closed or Merged; none when open.
+    fn pill(self) -> Option<Pill> {
+        match self {
+            Self::Open => None,
+            Self::Draft => Some(Pill::draft()),
+            Self::Closed => Pill::pull_request_state(PullRequestState::Closed),
+            Self::Merged => Pill::pull_request_state(PullRequestState::Merged),
         }
     }
 }
 
-/// One standalone pull request: a state ring (open or draft), its title on
-/// up to two lines, then `#number · author · age`, the viewer's review
-/// verdict, a Draft pill, and a mark when it has a stored brief, then `base ← head` once its branches are
-/// known; clicking selects it.
+/// One standalone or opened pull request: a state ring (open, draft,
+/// closed or merged), its title on up to two lines, then `#number · author
+/// · age`, the viewer's review verdict, a Draft / Closed / Merged pill, and
+/// a mark when it has a stored brief, then `base ← head` once its branches
+/// are known; clicking selects it. An opened one ends in a × that takes it
+/// out of the Opened group.
 pub(super) fn render_pull_request_row(
     tab: QueueTab,
     pull_request: &PullRequest,
-    list_index: usize,
+    source: RowSource,
     is_selected: bool,
     has_brief: bool,
     now: i64,
     cx: &mut Context<ReviewQueue>,
 ) -> AnyElement {
-    let state = PullRequestState::of(pull_request);
+    let state = RowState::of(pull_request);
+    let number = pull_request.number;
     row_frame(("pull-request", pull_request.id), is_selected)
+        .debug_selector(move || format!("queue-pull-request-{number}"))
         .flex()
         .gap_2p5()
-        .on_click(cx.listener(move |queue, _, _, cx| queue.select(list_index, cx)))
+        .on_click(cx.listener(move |queue, _, _, cx| match source {
+            RowSource::Shown(index) => queue.select(index, cx),
+            RowSource::Opened(id) => {
+                #[cfg(test)]
+                {
+                    queue.opened_row_clicks += 1;
+                }
+                queue.select_opened(id, cx);
+            }
+        }))
         .child(
             div().flex_none().pt(px(STATE_RING_TOP)).child(
                 div()
@@ -119,14 +161,40 @@ pub(super) fn render_pull_request_row(
                                 .viewer_review
                                 .map(|review| ReviewVerdictBadge::new(Some(tab), review)),
                         )
-                        .when(state == PullRequestState::Draft, |meta| {
-                            meta.child(Pill::draft())
-                        })
+                        .children(state.pill())
                         .when(has_brief, |meta| meta.child(render_brief_mark())),
                 )
                 .children(pull_request.branches.as_ref().map(render_branches)),
         )
+        .children(match source {
+            RowSource::Shown(_) => None,
+            RowSource::Opened(id) => Some(render_remove_button(id, cx)),
+        })
         .into_any_element()
+}
+
+/// The × of an opened row: takes it out of the Opened group, without
+/// selecting the row.
+fn render_remove_button(id: u64, cx: &mut Context<ReviewQueue>) -> impl IntoElement {
+    div()
+        .id(("opened-remove", id))
+        .debug_selector(move || format!("opened-remove-{id}"))
+        .flex_none()
+        .size(px(REMOVE_BUTTON_SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .cursor_pointer()
+        .text_sm()
+        .text_color(theme::muted())
+        .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
+        .tooltip(TextTooltip::builder("Remove from Opened"))
+        .on_click(cx.listener(move |queue, _, _, cx| {
+            cx.stop_propagation();
+            queue.remove_opened(id, cx);
+        }))
+        .child("×")
 }
 
 /// A pull request's branches as `base ← head`, in the code font: the

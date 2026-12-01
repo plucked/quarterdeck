@@ -23,6 +23,7 @@ actions!(
         Copy,
         FindInDiff,
         PreviousDiffMatch,
+        FindPullRequest,
         NextFile,
         PreviousFile,
         MarkViewedAndNext,
@@ -56,6 +57,8 @@ pub fn install_app_commands(cx: &mut App) {
         KeyBinding::new("cmd-r", Refresh, None),
         KeyBinding::new("cmd-c", Copy, None),
         KeyBinding::new("cmd-f", FindInDiff, Some(REVIEW_QUEUE_CONTEXT)),
+        // The Markdown editor's cmd-k (insert a link) binds deeper, so it wins inside the editor.
+        KeyBinding::new("cmd-k", FindPullRequest, Some(REVIEW_QUEUE_CONTEXT)),
         KeyBinding::new("cmd-b", ToggleFileTree, None),
         KeyBinding::new("ctrl-cmd-s", ToggleSidebar, None),
         KeyBinding::new("cmd-shift-f", ToggleFocusMode, Some(REVIEW_QUEUE_CONTEXT)),
@@ -100,6 +103,7 @@ pub fn install_app_commands(cx: &mut App) {
                 MenuItem::separator(),
                 MenuItem::action("Copy", Copy),
                 MenuItem::action("Find in File Diff…", FindInDiff),
+                MenuItem::action("Find Pull Request…", FindPullRequest),
             ],
         },
         Menu {

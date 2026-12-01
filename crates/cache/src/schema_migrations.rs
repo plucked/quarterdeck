@@ -860,6 +860,11 @@ const SCHEMA_MIGRATIONS: &[&str] = &[
     // Preserve existing diff preferences and start showing large diffs.
     "ALTER TABLE diff_view_settings ADD COLUMN large_diffs TEXT NOT NULL
         DEFAULT 'shown' CHECK (large_diffs IN ('shown', 'collapsed'));",
+    // A pull request's state. Rows cached so far read as open: the lists held only open
+    // ones, but a stack layer kept on its own (`put_pull_request`) may have been merged
+    // or closed and reads as open until it is fetched again.
+    "ALTER TABLE pull_requests ADD COLUMN state TEXT NOT NULL
+        DEFAULT 'open' CHECK (state IN ('open', 'closed', 'merged'));",
 ];
 
 /// Applies every migration newer than the database's `user_version`, each in
@@ -1204,6 +1209,52 @@ mod tests {
         assert!(
             connection
                 .execute("UPDATE diff_view_settings SET large_diffs = 'hidden'", [])
+                .is_err()
+        );
+    }
+
+    /// Upgrading keeps the cached pull requests as open ones; the state
+    /// column takes only the values `PullRequestState` stores.
+    #[test]
+    fn pull_request_state_migration_keeps_pull_requests_open() {
+        // Set up the schema before the state column, with one cached pull request.
+        let mut connection = Connection::open_in_memory().unwrap();
+        let before = SCHEMA_MIGRATIONS
+            .iter()
+            .position(|sql| sql.contains("ADD COLUMN state"))
+            .unwrap();
+        for sql in &SCHEMA_MIGRATIONS[..before] {
+            connection.execute_batch(sql).unwrap();
+        }
+        connection
+            .pragma_update(None, "user_version", i64::try_from(before).unwrap())
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO pull_requests (
+                    id, repo_owner, repo_name, number, title, author_login,
+                    author_avatar_url, html_url, draft, created_at, updated_at, fetched_at
+                 ) VALUES (1, 'octo', 'widgets', 1, 'Gadgets', 'octo', '', '', 0, 't1', 't1', 1)",
+                [],
+            )
+            .unwrap();
+
+        // Apply the upgrade: the row stays, open.
+        apply_schema_migrations(&mut connection).unwrap();
+        let state: String = connection
+            .query_row("SELECT state FROM pull_requests", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(state, "open");
+
+        // The CHECK takes merged and closed, and refuses any other value.
+        for state in ["merged", "closed"] {
+            connection
+                .execute("UPDATE pull_requests SET state = ?1", [state])
+                .unwrap();
+        }
+        assert!(
+            connection
+                .execute("UPDATE pull_requests SET state = 'draft'", [])
                 .is_err()
         );
     }

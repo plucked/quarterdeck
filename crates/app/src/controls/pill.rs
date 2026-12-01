@@ -1,10 +1,13 @@
 //! `Pill`: a short label on a fully rounded shape, for badges, counts and
-//! status (Draft, Review, Required, a repository's count, a settings tag).
+//! status (Draft, Merged, Closed, Review, Required, a repository's count, a
+//! settings tag).
 
 use gpui::{
     App, FontWeight, IntoElement, RenderOnce, Rgba, SharedString, Styled, Window, div, prelude::*,
     px,
 };
+
+use qd_github::PullRequestState;
 
 use super::NumberFlow;
 use crate::theme;
@@ -70,6 +73,18 @@ impl Pill {
     /// The compact outlined pill marking a draft pull request in the sidebar.
     pub fn draft() -> Self {
         Self::new("Draft", PillStyle::Outlined).compact()
+    }
+
+    /// The compact pill of a pull request no longer open: Merged in the
+    /// merged tint, Closed in the danger color; none while open. The
+    /// sidebar rows and the pull request header show it.
+    pub fn pull_request_state(state: PullRequestState) -> Option<Self> {
+        let (text, color) = match state {
+            PullRequestState::Open => return None,
+            PullRequestState::Closed => ("Closed", theme::danger()),
+            PullRequestState::Merged => ("Merged", theme::merged()),
+        };
+        Some(Self::new(text, PillStyle::Tinted(color)).compact())
     }
 
     /// Draws it at the compact 10 px size, for marks inside a dense row.

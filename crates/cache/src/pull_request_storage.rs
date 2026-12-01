@@ -1,23 +1,50 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use qd_github::{Label, PullRequest, PullRequestBranches, RepoRef, StackMembership, User};
-use rusqlite::{Row, Transaction, params};
+use qd_github::{
+    Label, ListingDecision, PullRequest, PullRequestBranches, PullRequestState, RepoRef,
+    ReportedState, StackMembership, User,
+};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 
 use crate::cached_statements::execute_cached;
-use crate::github_enum_sql_text::{viewer_review_as_sql_text, viewer_review_from_sql_text};
+use crate::github_enum_sql_text::{
+    pull_request_state_as_sql_text, pull_request_state_from_sql_text, viewer_review_as_sql_text,
+    viewer_review_from_sql_text,
+};
 use crate::sql_integers::{read_u64, sql_integer};
 use crate::unix_now::unix_now;
 use crate::{GitHubCache, PullRequestListKey};
 
+/// Where a pull request row being written comes from, which decides
+/// whether its state replaces the stored one.
+#[derive(Clone, Copy)]
+enum RowSource {
+    /// A list (the search index, the Others sync): it never undoes a stored
+    /// merge, nor a close unless its `updated_at` is newer
+    /// ([`ReportedState::after_listing`]).
+    List,
+    /// A read of that pull request itself: its state is stored as it is.
+    DirectRead,
+}
+
+/// The state a pull request row is written with, and the `updated_at`
+/// that goes with it (a kept state keeps its own).
+struct WrittenState {
+    state: PullRequestState,
+    updated_at: String,
+}
+
 /// The columns [`pull_request_from_row`] reads, in order, from `pull_requests p`.
 const PULL_REQUEST_COLUMNS: &str = "p.id, p.repo_owner, p.repo_name, p.number, p.title, p.body,
     p.author_login, p.author_avatar_url, p.html_url, p.draft, p.created_at, p.updated_at,
-    p.stack_number, p.stack_position, p.stack_size, p.stack_base_ref, p.head_ref, p.base_ref, p.viewer_review, p.head_repository, p.default_branch, p.head_oid, p.base_oid";
+    p.stack_number, p.stack_position, p.stack_size, p.stack_base_ref, p.head_ref, p.base_ref, p.viewer_review, p.head_repository, p.default_branch, p.head_oid, p.base_oid,
+    p.state";
 
 impl GitHubCache {
     /// Replaces the members of a list with `pull_requests`, in that order,
-    /// upserting the pull requests themselves.
+    /// upserting the pull requests themselves; a list never turns a stored
+    /// merged (or, unless newer, closed) pull request open again.
     pub fn replace_list(
         &mut self,
         list_key: PullRequestListKey,
@@ -34,7 +61,7 @@ impl GitHubCache {
 
         // Upsert each pull request and record its position in the list.
         for (position, pull_request) in pull_requests.iter().enumerate() {
-            let id = upsert_pull_request(&transaction, pull_request, fetched_at)?;
+            let id = upsert_pull_request(&transaction, pull_request, fetched_at, RowSource::List)?;
             execute_cached(
                 &transaction,
                 "INSERT INTO pr_lists (list_key, pr_id, position) VALUES (?1, ?2, ?3)",
@@ -45,12 +72,40 @@ impl GitHubCache {
         Ok(())
     }
 
-    /// Stores one pull request outside any list (a stack layer opened from
-    /// the stack map), so a relaunch can show it again.
+    /// Stores one pull request as read directly (a stack layer opened from
+    /// the stack map, one opened by number, one merged or closed here), so a
+    /// relaunch can show it again; its state replaces the stored one.
     pub fn put_pull_request(&mut self, pull_request: &PullRequest) -> Result<()> {
         let transaction = self.connection_mut().transaction()?;
-        upsert_pull_request(&transaction, pull_request, unix_now())?;
+        upsert_pull_request(
+            &transaction,
+            pull_request,
+            unix_now(),
+            RowSource::DirectRead,
+        )?;
         transaction.commit()?;
+        Ok(())
+    }
+
+    /// Records that pull request `id` (if cached) was merged or closed here,
+    /// at `finished_at`: its `state` and `updated_at`, a direct record like
+    /// `put_pull_request`'s, so a lagging list copy older than that keeps
+    /// it. A pull request not cached is left alone.
+    pub fn set_finished_state(
+        &mut self,
+        id: u64,
+        state: PullRequestState,
+        finished_at: &str,
+    ) -> Result<()> {
+        execute_cached(
+            self.connection(),
+            "UPDATE pull_requests SET state = ?1, updated_at = ?2 WHERE id = ?3",
+            params![
+                pull_request_state_as_sql_text(state),
+                finished_at,
+                sql_integer(id)?
+            ],
+        )?;
         Ok(())
     }
 
@@ -150,14 +205,23 @@ impl GitHubCache {
     }
 }
 
-/// Inserts or updates one pull request row; returns its id as stored.
+/// Inserts or updates one pull request row, its state as `source` allows;
+/// returns its id as stored.
 fn upsert_pull_request(
     transaction: &Transaction<'_>,
     pull_request: &PullRequest,
     fetched_at: i64,
+    source: RowSource,
 ) -> Result<i64> {
     let id = sql_integer(pull_request.id)?;
-    upsert_pull_request_row(transaction, pull_request, id, fetched_at)?;
+    let written = match source {
+        RowSource::DirectRead => WrittenState {
+            state: pull_request.state,
+            updated_at: pull_request.updated_at.clone(),
+        },
+        RowSource::List => state_after_listing(transaction, pull_request, id)?,
+    };
+    upsert_pull_request_row(transaction, pull_request, &written, id, fetched_at)?;
 
     // Its labels replace the ones stored before.
     execute_cached(transaction, "DELETE FROM pr_labels WHERE pr_id = ?1", [id])?;
@@ -171,10 +235,53 @@ fn upsert_pull_request(
     Ok(id)
 }
 
-/// Inserts or updates the `pull_requests` row of `pull_request`.
+/// The state (and `updated_at`) to store for `pull_request` (row `id`) as
+/// a list brought it: the stored ones when [`ReportedState::after_listing`]
+/// keeps them, else the list's (also when none is stored, or it no longer
+/// reads).
+fn state_after_listing(
+    transaction: &Transaction<'_>,
+    pull_request: &PullRequest,
+    id: i64,
+) -> Result<WrittenState> {
+    let mut statement =
+        transaction.prepare_cached("SELECT state, updated_at FROM pull_requests WHERE id = ?1")?;
+    let stored = statement
+        .query_row([id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .optional()?;
+    let listed = WrittenState {
+        state: pull_request.state,
+        updated_at: pull_request.updated_at.clone(),
+    };
+    let Some((stored_state, stored_updated_at)) = stored else {
+        return Ok(listed);
+    };
+    let Some(stored_state) = pull_request_state_from_sql_text(&stored_state) else {
+        return Ok(listed);
+    };
+    let known = ReportedState {
+        state: stored_state,
+        updated_at: &stored_updated_at,
+    };
+    Ok(
+        match ReportedState::after_listing(known, ReportedState::of(pull_request)) {
+            ListingDecision::TakeListed => listed,
+            ListingDecision::KeepKnown => WrittenState {
+                state: stored_state,
+                updated_at: stored_updated_at,
+            },
+        },
+    )
+}
+
+/// Inserts or updates the `pull_requests` row of `pull_request`, with the
+/// `written` state and `updated_at`.
 fn upsert_pull_request_row(
     transaction: &Transaction<'_>,
     pull_request: &PullRequest,
+    written: &WrittenState,
     id: i64,
     fetched_at: i64,
 ) -> Result<()> {
@@ -186,9 +293,9 @@ fn upsert_pull_request_row(
             id, repo_owner, repo_name, number, title, body, author_login,
             author_avatar_url, html_url, draft, created_at, updated_at, fetched_at,
             stack_number, stack_position, stack_size, stack_base_ref, head_ref, base_ref,
-            viewer_review, head_repository, default_branch, head_oid, base_oid)
+            viewer_review, head_repository, default_branch, head_oid, base_oid, state)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-            ?18, ?19, ?20, ?21, ?22, ?23, ?24)
+            ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
          ON CONFLICT (id) DO UPDATE SET
             repo_owner        = excluded.repo_owner,
             repo_name         = excluded.repo_name,
@@ -212,7 +319,8 @@ fn upsert_pull_request_row(
             head_repository = excluded.head_repository,
             default_branch = excluded.default_branch,
             head_oid = excluded.head_oid,
-            base_oid = excluded.base_oid",
+            base_oid = excluded.base_oid,
+            state = excluded.state",
         params![
             id,
             pull_request.repo.owner,
@@ -225,7 +333,7 @@ fn upsert_pull_request_row(
             pull_request.html_url,
             pull_request.draft,
             pull_request.created_at,
-            pull_request.updated_at,
+            written.updated_at,
             fetched_at,
             stack.map(|stack| sql_integer(stack.number)).transpose()?,
             stack.map(|stack| sql_integer(stack.position)).transpose()?,
@@ -242,6 +350,7 @@ fn upsert_pull_request_row(
             branches
                 .and_then(|branch| branch.revision.as_ref())
                 .map(|rev| &rev.base_sha),
+            pull_request_state_as_sql_text(written.state),
         ],
     )?;
     Ok(())
@@ -264,6 +373,7 @@ fn pull_request_from_row(row: &Row<'_>) -> rusqlite::Result<PullRequest> {
         },
         html_url: row.get(8)?,
         draft: row.get(9)?,
+        state: pull_request_state_from_row(row)?,
         created_at: row.get(10)?,
         updated_at: row.get(11)?,
         // Read from `pr_labels` by the caller.
@@ -275,6 +385,19 @@ fn pull_request_from_row(row: &Row<'_>) -> rusqlite::Result<PullRequest> {
             .get::<_, Option<String>>(18)?
             .as_deref()
             .and_then(viewer_review_from_sql_text),
+    })
+}
+
+/// The state column of a pull request row (its CHECK admits only the
+/// values [`pull_request_state_as_sql_text`] writes).
+fn pull_request_state_from_row(row: &Row<'_>) -> rusqlite::Result<qd_github::PullRequestState> {
+    let text: String = row.get(23)?;
+    pull_request_state_from_sql_text(&text).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            23,
+            rusqlite::types::Type::Text,
+            format!("unknown pull request state {text:?}").into(),
+        )
     })
 }
 
@@ -384,9 +507,98 @@ mod tests {
             }),
         });
         stored.viewer_review = Some(qd_github::ViewerReview::ChangesRequested);
+        stored.state = qd_github::PullRequestState::Merged;
         cache
             .replace_list(LIST, std::slice::from_ref(&stored))
             .unwrap();
-        assert_eq!(cache.list(LIST).unwrap(), [stored]);
+        assert_eq!(cache.list(LIST).unwrap(), [stored.clone()]);
+        assert_eq!(cache.pull_request(stored.id).unwrap(), Some(stored));
+    }
+
+    /// A list still showing a pull request merged (or closed) here open, as
+    /// GitHub's lagging search index does, keeps it merged (or closed); a
+    /// newer list copy reopens a closed one, and a direct read stores what
+    /// it says.
+    #[test]
+    fn a_list_does_not_undo_a_merge_or_a_close() {
+        let mut cache = GitHubCache::open_in_memory().unwrap();
+        let state_of =
+            |cache: &GitHubCache, id: u64| cache.pull_request(id).unwrap().unwrap().state;
+
+        // Merged and closed here (direct writes), then a lagging list says open.
+        let mut merged = sample_pull_request(1, "t2");
+        merged.state = qd_github::PullRequestState::Merged;
+        let mut closed = sample_pull_request(2, "t2");
+        closed.state = qd_github::PullRequestState::Closed;
+        cache.put_pull_request(&merged).unwrap();
+        cache.put_pull_request(&closed).unwrap();
+        cache
+            .replace_list(
+                LIST,
+                &[sample_pull_request(1, "t3"), sample_pull_request(2, "t2")],
+            )
+            .unwrap();
+        assert_eq!(state_of(&cache, 1), qd_github::PullRequestState::Merged);
+        assert_eq!(state_of(&cache, 2), qd_github::PullRequestState::Closed);
+        assert_eq!(
+            cache.list(LIST).unwrap()[0].state,
+            qd_github::PullRequestState::Merged
+        );
+
+        // The kept state keeps its own `updated_at`, so a lagging copy stays older.
+        assert_eq!(cache.pull_request(2).unwrap().unwrap().updated_at, "t2");
+        assert_eq!(cache.pull_request(1).unwrap().unwrap().updated_at, "t2");
+
+        // A newer list copy reopens the closed one; a direct read may too.
+        cache
+            .replace_list(LIST, &[sample_pull_request(2, "t3")])
+            .unwrap();
+        assert_eq!(state_of(&cache, 2), qd_github::PullRequestState::Open);
+        cache.put_pull_request(&closed).unwrap();
+        cache
+            .put_pull_request(&sample_pull_request(2, "t2"))
+            .unwrap();
+        assert_eq!(state_of(&cache, 2), qd_github::PullRequestState::Open);
+    }
+
+    /// A finish recorded by id stamps the cached row, which a lagging list
+    /// copy then keeps; an uncached id changes nothing.
+    #[test]
+    fn a_recorded_finish_survives_a_lagging_list() {
+        let mut cache = GitHubCache::open_in_memory().unwrap();
+        cache
+            .replace_list(LIST, &[sample_pull_request(5, "t1")])
+            .unwrap();
+        cache
+            .set_finished_state(5, PullRequestState::Closed, "t3")
+            .unwrap();
+        cache
+            .set_finished_state(6, PullRequestState::Merged, "t3")
+            .unwrap();
+        cache
+            .replace_list(LIST, &[sample_pull_request(5, "t2")])
+            .unwrap();
+        let cached = cache.pull_request(5).unwrap().unwrap();
+        assert_eq!(
+            (cached.state, cached.updated_at.as_str()),
+            (PullRequestState::Closed, "t3")
+        );
+        assert!(cache.pull_request(6).unwrap().is_none());
+    }
+
+    /// A closed pull request kept on its own reads back closed.
+    #[test]
+    fn put_pull_request_keeps_its_state() {
+        let mut cache = GitHubCache::open_in_memory().unwrap();
+        let mut stored = sample_pull_request(4, "t");
+        stored.state = qd_github::PullRequestState::Closed;
+        cache.put_pull_request(&stored).unwrap();
+        assert_eq!(
+            cache
+                .pull_request_by_number(&stored.repo, 4)
+                .unwrap()
+                .map(|read| read.state),
+            Some(qd_github::PullRequestState::Closed)
+        );
     }
 }

@@ -75,6 +75,7 @@ mod tests {
             },
             html_url: String::new(),
             draft: false,
+            state: qd_github::PullRequestState::Open,
             created_at: "2026-11-01T00:00:00Z".into(),
             updated_at: updated_at.into(),
             labels: Vec::new(),

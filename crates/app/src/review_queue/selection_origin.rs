@@ -10,4 +10,7 @@ pub enum SelectionOrigin {
     /// Reviewed, merged or closed from the app: it stays selected though it leaves
     /// the lists, so the outcome stays in view.
     Finished,
+    /// Opened by number or link (the Opened group): it stays selected
+    /// though no regular list has it, and after it leaves the Opened group.
+    Opened,
 }

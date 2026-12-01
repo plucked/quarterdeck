@@ -57,6 +57,7 @@ pub struct ThemeColors {
     pub diff_filler: Rgba,
     pub hunk_background: Rgba,
     pub renamed: Rgba,
+    pub merged: Rgba,
     /// Folder name and count colors, readable on panels, count capsules and hovered rows.
     folder_heat: [Rgba; 5],
     /// Syntax colors in `SyntaxKind::ALL` order.
@@ -104,6 +105,7 @@ impl ThemeColors {
             diff_filler: rgb(mix(palette.background, palette.panel, 0.6)),
             hunk_background: rgb(mix(palette.panel, palette.added, 0.06)),
             renamed: rgb(palette.keyword),
+            merged: rgb(palette.keyword),
             folder_heat: FOLDER_HEAT_STOPS.map(|amount| rgb(folder_heat_color(palette, amount))),
             syntax: [
                 palette.comment,

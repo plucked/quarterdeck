@@ -1,7 +1,8 @@
 //! The main view: the viewer's own pull requests, those that request
 //! their review, and others' in watched repositories
-//! on the left (Mine, To review and Others tabs, grouped by repository and stack), and the selected one in the
-//! detail pane on the right. It opens
+//! on the left (Mine, To review and Others tabs, grouped by repository and stack,
+//! narrowed by a search, with the pull requests opened by number or link atop
+//! each), and the selected one in the detail pane on the right. It opens
 //! stack layers the detail asks for, and records the tab, selection and
 //! detail scroll as UI state to restore them after a relaunch.
 //!
@@ -33,7 +34,7 @@
 //! - `selection_restore.rs`: decides how a selection saved before a relaunch is restored.
 //! - `startup_selection.rs`: chooses the first Mine stack or standalone PR when launch has no selection.
 //! - `restore_phase.rs`: `RestorePhase`, which queue a saved selection is matched against.
-//! - `queue_lists.rs`: `QueueLists`, the authored, review-requested, reviewed and others' lists.
+//! - `queue_lists.rs`: `QueueLists`, the authored, review-requested, reviewed, others' and opened lists.
 //! - `hidden_branches.rs`: whether the hidden branch rules hide a pull request, and the lists without those.
 //! - `others_tab.rs`: `OthersTab`, the Others tab's state: watched repositories, their filters, what passes, their order.
 //! - `others_tab_actions.rs`: the queue's Others actions: open a filter, change it, follow the watched repositories.
@@ -42,24 +43,56 @@
 //! - `others_filter_rendering.rs`: renders a repository's Others filter under its header.
 //! - `open_filter_chips.rs`: `OpenFilterChips`, the open Others filter's chip rows, counted ahead of drawing.
 //! - `chip_marks.rs`: `ChipMarks`, what an Others chip shows before its name (an avatar, a label color).
-//! - `queue_row.rs`: `QueueRow`, a sidebar row (repository header, pull request, stack header, stack layer), and grouping.
+//! - `queue_row.rs`: `QueueRow`, a sidebar row (repository header, pull request, stack header, stack layer, "Open …", Opened group, no matches), and grouping.
 //! - `repo_group.rs`: `RepoGroup`, what a repository's header shows.
 //! - `stack_group.rs`: `StackGroup`, what a stack's header shows.
 //! - `others_group.rs`: `OthersGroup`, an Others repository's count before its filter, and the filter's state.
 //! - `others_repository.rs`: `OthersRepository`, a repository the Others tab shows, with its `OthersGroup`.
 //! - `collapsed_groups.rs`: `CollapsedGroups`, the repositories and stacks folded in the sidebar.
 //! - `stack_key.rs`: `StackKey`, a native stack or branch root within a repository.
-//! - `selection_origin.rs`: `SelectionOrigin`, picked from a list or opened from a stack.
+//! - `selection_origin.rs`: `SelectionOrigin`, picked from a list, opened from a stack or by number, or finished here.
+//! - `saved_selection_lookup.rs`: `SavedSelectionLookup`, where a selection saved before the relaunch is found.
+//! - `queue_query.rs`: `QueueQuery`, the search field's text read as words or a pull request reference, and what it matches.
+//! - `queue_search.rs`: `QueueSearch`, the search's query, each tab's matches, the matching opened pull requests and the "Open …" rows; `SearchedLists`, what it looks through.
+//! - `search_matches.rs`: `SearchMatches`, each tab's pull requests matching the search, as indexes.
+//! - `shown_pull_requests.rs`: `ShownPullRequests`, the one rule for which pull requests have a row (what a tab shows).
+//! - `tab_target.rs`: `TabTarget`, a "Show owner/name#12 in To review" row: a pull request the query names that another tab shows.
+//! - `resolved_target.rs`: `ResolvedTarget`, an "Open …" target opened this session and the pull request it turned out to be.
+//! - `open_target.rs`: `OpenTarget`, a pull request an "Open …" row fetches, and which rows a reference offers.
+//! - `queue_search_actions.rs`: the search field's events and cmd-k.
+//! - `first_result.rs`: `FirstResult`, what Return in the search field opens.
+//! - `listed_copy.rs`: `listed_copy`, a list's copy of a known pull request that never undoes a merge or close known here; `keep_known_states`, the same for whole fetched lists.
+//! - `finished_state.rs`: `QueueLists::mark_finished`, a merge or close done here recorded on every copy of the pull request.
+//! - `opened_pull_requests.rs`: the rules of the Opened list (newest first, each once, at most 20, none a tab shows).
+//! - `opening_plan.rs`: `OpeningPlan`, what opening a pull request does (select its row, select it in Opened, add it to Opened, fetch it).
+//! - `pull_request_opening.rs`: opening a pull request by number or link, as its `OpeningPlan` says.
+//! - `opened_group_actions.rs`: the Opened group's actions: selecting (and re-reading) one, removing one, reconciling after a refresh, saving the list.
+//! - `opened_reread.rs`: `OpenedReread`, whether picking an opened pull request reads it again from GitHub.
+//! - `tests/`: scenario tests of the queue in a window (the search field, the Opened group).
+//! - `search_rendering.rs`: renders the search field, the "Show … in To review" and "Open …" rows and the note of a tab with nothing to show for the query.
+//! - `opened_group_rendering.rs`: renders the Opened group's header.
+
+#[cfg(test)]
+mod tests;
 
 mod activation_refresh;
 mod chip_marks;
 mod collapsed_groups;
 mod fetch_queue_lists;
+mod finished_state;
+mod first_result;
 mod focus_mode_toggle;
 mod github_access;
 mod hidden_branches;
 mod layer_opening;
+mod listed_copy;
 mod open_filter_chips;
+mod open_target;
+mod opened_group_actions;
+mod opened_group_rendering;
+mod opened_pull_requests;
+mod opened_reread;
+mod opening_plan;
 mod others_facet;
 mod others_filter_rendering;
 mod others_filtering;
@@ -68,11 +101,15 @@ mod others_repository;
 mod others_tab;
 mod others_tab_actions;
 mod panel_toggle;
+mod pull_request_opening;
 mod pull_request_row_rendering;
 mod queue_actions;
 mod queue_lists;
+mod queue_query;
 mod queue_refresh;
 mod queue_row;
+mod queue_search;
+mod queue_search_actions;
 mod queue_selection;
 mod queue_stacks;
 mod queue_trees;
@@ -83,17 +120,23 @@ mod refresh_status;
 mod refresh_throttle;
 mod refreshed_version;
 mod repo_group;
+mod resolved_target;
 mod restore_phase;
 mod review_queue;
 mod review_verdict_badge;
+mod saved_selection_lookup;
+mod search_matches;
+mod search_rendering;
 mod selection_after_refresh;
 mod selection_origin;
 mod selection_restore;
+mod shown_pull_requests;
 mod sidebar_rendering;
 mod stack_group;
 mod stack_key;
 mod stack_row_rendering;
 mod startup_selection;
+mod tab_target;
 mod top_bar_rendering;
 
 pub use review_queue::ReviewQueue;

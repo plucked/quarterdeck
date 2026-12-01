@@ -7,8 +7,8 @@ use super::selection_origin::SelectionOrigin;
 pub enum SelectionAfterRefresh<'lists> {
     /// Nothing was selected, or the listed pull request left every list.
     Cleared,
-    /// The selection stays as it is (a stack layer in no list, or a pull
-    /// request just reviewed, merged or closed).
+    /// The selection stays as it is (a stack layer in no list, a pull
+    /// request just reviewed, merged or closed, or one opened by number).
     Unchanged,
     /// The same pull request with the latest metadata, including stack membership.
     Refreshed(&'lists PullRequest),
@@ -25,9 +25,11 @@ impl<'lists> SelectionAfterRefresh<'lists> {
         match (was_selected, refreshed, origin) {
             (false, _, _) | (true, None, SelectionOrigin::Listed) => Self::Cleared,
             (true, Some(refreshed), _) => Self::Refreshed(refreshed),
-            (true, None, SelectionOrigin::StackLayer | SelectionOrigin::Finished) => {
-                Self::Unchanged
-            }
+            (
+                true,
+                None,
+                SelectionOrigin::StackLayer | SelectionOrigin::Finished | SelectionOrigin::Opened,
+            ) => Self::Unchanged,
         }
     }
 }
@@ -53,6 +55,7 @@ mod tests {
             },
             html_url: String::new(),
             draft: false,
+            state: qd_github::PullRequestState::Open,
             created_at: String::new(),
             updated_at: updated_at.into(),
             branches: None,
@@ -95,6 +98,25 @@ mod tests {
         assert_eq!(
             SelectionAfterRefresh::decide(true, SelectionOrigin::Finished, None),
             SelectionAfterRefresh::Unchanged
+        );
+    }
+
+    /// A pull request opened by number stays selected though no regular list has it.
+    #[test]
+    fn opened_pull_request_stays() {
+        assert_eq!(
+            SelectionAfterRefresh::decide(true, SelectionOrigin::Opened, None),
+            SelectionAfterRefresh::Unchanged
+        );
+    }
+
+    /// An opened pull request that a list now has is taken as the list has it.
+    #[test]
+    fn opened_pull_request_now_listed_is_refreshed() {
+        let refreshed = pull_request(1, "t2");
+        assert_eq!(
+            SelectionAfterRefresh::decide(true, SelectionOrigin::Opened, Some(&refreshed)),
+            SelectionAfterRefresh::Refreshed(&refreshed)
         );
     }
 

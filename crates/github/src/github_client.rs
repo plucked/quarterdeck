@@ -149,8 +149,10 @@ impl GitHubClient {
         decode_graphql_answer(&response)
     }
 
-    /// A pull request by number, shaped like the search results (same id),
-    /// for a stack layer that is in neither list. One request.
+    /// A pull request by number, open, closed or merged, shaped like the
+    /// search results (same id, no branches, stack or viewer review), for a
+    /// stack layer in no list or a pull request opened by number. A number
+    /// that is an issue's is [`GitHubError::NotAPullRequest`]. One request.
     pub fn pull_request_by_number(
         &self,
         repo: &RepoRef,
@@ -158,6 +160,9 @@ impl GitHubClient {
     ) -> Result<PullRequest, GitHubError> {
         let issue: SearchIssue =
             self.get_json(&format!("{}/issues/{number}", repo.api_url()), &[])?;
+        if !issue.is_pull_request() {
+            return Err(GitHubError::NotAPullRequest { number });
+        }
         issue.into_pull_request().ok_or_else(|| GitHubError::Api {
             status: StatusCode::OK.as_u16(),
             body: format!("issue {number} has no repository URL"),

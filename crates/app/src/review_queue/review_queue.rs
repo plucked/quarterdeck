@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::time::Instant;
 
 use gpui::{
     App, Context, Entity, FocusHandle, ListAlignment, ListOffset, ListState, SharedString,
@@ -14,18 +15,24 @@ use super::collapsed_groups::CollapsedGroups;
 use super::fetch_queue_lists::read_cached_lists;
 use super::hidden_branches::without_hidden_branches;
 use super::layer_opening::OpeningLayer;
+use super::open_target::OpenTarget;
 use super::others_tab::OthersTab;
+use super::pull_request_opening::OpeningPullRequest;
 use super::queue_lists::QueueLists;
 use super::queue_row::QueueRow;
+use super::queue_search::{QueueSearch, SearchedLists};
 use super::queue_selection::PendingRestore;
 use super::queue_stacks::read_cached_stacks;
 use super::queue_trees::QueueTrees;
 use super::refresh_schedule::RefreshSchedule;
 use super::refresh_status::RefreshStatus;
 use super::refreshed_version::RefreshedVersion;
+use super::resolved_target::ResolvedTarget;
 use super::restore_phase::RestorePhase;
 use super::selection_origin::SelectionOrigin;
+use super::shown_pull_requests::ShownPullRequests;
 use super::stack_key::StackKey;
+use super::tab_target::TabTarget;
 use crate::app_commands::{REVIEW_QUEUE_CONTEXT, ToggleFocusMode};
 use crate::app_services::AppServices;
 use crate::app_settings::AppSettings;
@@ -33,6 +40,7 @@ use crate::app_update::AppUpdater;
 use crate::avatar_images::AvatarImages;
 use crate::display_text::unix_now;
 use crate::pull_request_detail::{DetailEvent, PullRequestDetail};
+use crate::text_area::{TextArea, TextAreaEvent};
 use crate::theme;
 use crate::ui_state::{UiStateRecorder, read_brief_index};
 
@@ -40,6 +48,19 @@ use crate::ui_state::{UiStateRecorder, read_brief_index};
 const QUEUE_LIST_OVERDRAW: f32 = 300.;
 /// Clears the native window buttons when the app toolbar is hidden.
 const FOCUS_WINDOW_INSET: f32 = 32.;
+/// What the empty search field says.
+const SEARCH_PLACEHOLDER: &str = "Search pull requests";
+
+/// Which folds the sidebar's rows follow.
+#[derive(Clone, Copy)]
+enum FoldSet {
+    /// No query: the folds the user made, saved across launches.
+    Saved,
+    /// While a query is typed: its own folds, all open at the start (every
+    /// group shown holds a match, so nothing the search finds is folded
+    /// away); folded here only for this search, never saved.
+    Search,
+}
 
 /// What the queue restores from the UI state saved before the relaunch.
 /// Nothing saved, or a row that no longer reads, restores nothing (the
@@ -97,9 +118,36 @@ pub struct ReviewQueue {
     sidebar_visibility: PanelVisibility,
     /// The sidebar rows of the shown tab.
     rows: Vec<QueueRow>,
+    /// The search field above the rows.
+    search_input: Entity<TextArea>,
+    /// What the field asks for, and what it finds: the tabs show only that.
+    pub(super) search: QueueSearch,
+    /// A pull request being fetched to be opened (an "Open …" row).
+    pub(super) opening: Option<OpeningPullRequest>,
+    /// Why the last pull request could not be opened.
+    pub(super) open_error: Option<SharedString>,
+    /// The re-read of the opened pull request just picked.
+    pub(super) opened_refresh_task: Option<Task<()>>,
+    /// When each opened pull request was last read from GitHub this
+    /// session, so picking it again within a minute asks nothing.
+    pub(super) opened_read_at: HashMap<u64, Instant>,
+    /// The "Open …" targets opened this session and the pull request each
+    /// turned out to be (a renamed repository answers under its new name).
+    pub(super) resolved: Vec<ResolvedTarget>,
+    /// The cache write of a pull request merged or closed here.
+    pub(super) finished_write_task: Option<Task<()>>,
+    /// How often an Opened row's own click handler ran: a click on its ×
+    /// must not reach it (checked by the tests).
+    #[cfg(test)]
+    pub(super) opened_row_clicks: usize,
+    /// The last write of the opened list to the cache (each waits for the one before).
+    pub(super) opened_write_task: Option<Task<()>>,
     pub(super) trees: QueueTrees,
     /// The repositories and stacks folded in the sidebar.
     collapsed: CollapsedGroups,
+    /// The groups folded during the current search (none when it starts),
+    /// which the rows follow instead while a query is typed.
+    search_collapsed: CollapsedGroups,
     pub(super) selected: Option<PullRequest>,
     pub(super) selection_origin: SelectionOrigin,
     /// What the running refresh did to the selection's version, so it
@@ -138,8 +186,9 @@ pub struct ReviewQueue {
     pub(super) stacks_task: Option<Task<()>>,
     /// The Others tab: watched repositories, their filters, what passes.
     others_tab: OthersTab,
-    /// Keep the window activation, detail, updater, settings and avatar observers registered.
-    _subscriptions: [Subscription; 5],
+    /// Keep the window activation, detail, updater, settings, avatar and
+    /// search field observers registered.
+    _subscriptions: [Subscription; 6],
 }
 
 impl ReviewQueue {
@@ -174,6 +223,16 @@ impl ReviewQueue {
             queue.on_detail_event(event, cx);
         });
 
+        // The search field above the rows narrows every tab as it is typed in.
+        let search_input = cx.new(|cx| TextArea::single_line(SEARCH_PLACEHOLDER, cx));
+        let search_subscription = cx.subscribe_in(
+            &search_input,
+            window,
+            |queue, _, event: &TextAreaEvent, window, cx| {
+                queue.on_search_field_event(*event, window, cx);
+            },
+        );
+
         let hidden_branch_rules = AppSettings::hidden_branch_rules(cx).to_vec();
         let shown_lists = without_hidden_branches(&lists, &hidden_branch_rules);
         let trees = QueueTrees::build(shown_lists.iter(), &stacks);
@@ -187,7 +246,19 @@ impl ReviewQueue {
             tab: saved.view_state.tab,
             sidebar_visibility: saved.view_state.sidebar,
             rows: Vec::new(),
+            search_input,
+            search: QueueSearch::default(),
+            opening: None,
+            open_error: None,
+            opened_refresh_task: None,
+            opened_read_at: HashMap::new(),
+            resolved: Vec::new(),
+            finished_write_task: None,
+            #[cfg(test)]
+            opened_row_clicks: 0,
+            opened_write_task: None,
             collapsed: CollapsedGroups::from_saved(saved.folded_groups),
+            search_collapsed: CollapsedGroups::default(),
             selected: None,
             selection_origin: SelectionOrigin::Listed,
             refreshed_version: RefreshedVersion::Unchanged,
@@ -220,9 +291,10 @@ impl ReviewQueue {
                 cx.observe_global::<AppSettings>(Self::on_settings_changed),
                 // Author chips show avatars as they arrive.
                 cx.observe(&AvatarImages::global(cx), |_, _, cx| cx.notify()),
+                search_subscription,
             ],
         };
-        queue.update_others_shown();
+        queue.update_shown_lists();
         queue.request_author_avatars(cx);
         queue.rebuild_rows();
         queue.restore_selection(RestorePhase::Cached, cx);
@@ -318,12 +390,72 @@ impl ReviewQueue {
         std::mem::take(&mut self.fetched)
     }
 
-    /// The pull requests in the active tab after its filters.
+    /// The pull requests in the active tab after its filters (before the
+    /// search): what the tab's rows index into.
     pub(super) fn shown_list(&self) -> &[PullRequest] {
-        match self.tab {
-            QueueTab::Authored => &self.lists.authored,
-            QueueTab::ReviewRequested => self.lists.review_tab(),
-            QueueTab::Others => self.others_tab.shown(),
+        self.shown_pull_requests().tab_list(self.tab)
+    }
+
+    /// What the tabs show without a search: which pull requests have a row.
+    pub(super) fn shown_pull_requests(&self) -> ShownPullRequests<'_> {
+        ShownPullRequests {
+            lists: &self.lists,
+            others_shown: self.others_tab.shown(),
+        }
+    }
+
+    /// The indexes in [`Self::shown_list`] of the pull requests the tab's
+    /// rows show: all of them, or the search's matches while a query is typed.
+    fn shown_indexes(&self) -> Vec<usize> {
+        match self.search.matches() {
+            Some(matches) => matches.of_tab(self.tab).to_vec(),
+            None => (0..self.shown_list().len()).collect(),
+        }
+    }
+
+    /// How many pull requests `tab`'s label counts: its list (Others: what
+    /// its filters pass), or its matches while a query is typed.
+    pub(super) fn tab_count(&self, tab: QueueTab) -> usize {
+        match self.search.matches() {
+            Some(matches) => matches.of_tab(tab).len(),
+            None => self.shown_pull_requests().tab_list(tab).len(),
+        }
+    }
+
+    pub(super) fn search_input(&self) -> &Entity<TextArea> {
+        &self.search_input
+    }
+
+    /// The "Open …" row's target at `index` of the search.
+    pub(super) fn open_target(&self, index: usize) -> Option<&OpenTarget> {
+        self.search.open_targets().get(index)
+    }
+
+    /// The "Show … in To review" row's target at `index` of the search.
+    pub(super) fn tab_target(&self, index: usize) -> Option<&TabTarget> {
+        self.search.tab_targets().get(index)
+    }
+
+    /// The pull request being fetched to be opened, while it is.
+    pub(super) fn opening_target(&self) -> Option<&OpenTarget> {
+        self.opening.as_ref().map(|opening| &opening.target)
+    }
+
+    pub(super) fn open_error(&self) -> Option<&SharedString> {
+        self.open_error.as_ref()
+    }
+
+    /// Gives the keyboard back to the queue (its single keys), out of the search field.
+    pub(super) fn focus_queue(&self, window: &mut Window) {
+        self.focus.focus(window);
+    }
+
+    /// After the search picked something: the keys go back to the queue
+    /// (so `v`, `]` and the like act on the diff), the query stays. Only
+    /// while the search field has them.
+    pub(super) fn leave_search_field(&self, window: &mut Window, cx: &Context<Self>) {
+        if self.search_input.read(cx).is_focused(window) {
+            self.focus_queue(window);
         }
     }
 
@@ -335,9 +467,33 @@ impl ReviewQueue {
         &mut self.others_tab
     }
 
-    /// Whether `repo`'s group is folded in the sidebar.
+    /// Whether `repo`'s group is folded in the sidebar as it shows now.
     pub(super) fn is_repository_collapsed(&self, repo: &RepoRef) -> bool {
-        self.collapsed.repositories.contains(repo)
+        self.shown_folds().repositories.contains(repo)
+    }
+
+    /// Which folds the rows follow: the saved ones, or the search's while a
+    /// query is typed.
+    fn fold_set(&self) -> FoldSet {
+        if self.search.query().is_empty() {
+            FoldSet::Saved
+        } else {
+            FoldSet::Search
+        }
+    }
+
+    /// The folds the rows follow now ([`Self::fold_set`]).
+    fn shown_folds(&self) -> &CollapsedGroups {
+        match self.fold_set() {
+            FoldSet::Saved => &self.collapsed,
+            FoldSet::Search => &self.search_collapsed,
+        }
+    }
+
+    /// Starts the search's folds afresh, all open: a new search begins, or
+    /// the query is cleared (the saved folds then show again).
+    pub(super) fn reset_search_folds(&mut self) {
+        self.search_collapsed = CollapsedGroups::default();
     }
 
     pub(super) fn rows(&self) -> &[QueueRow] {
@@ -372,31 +528,90 @@ impl ReviewQueue {
         cx.notify();
     }
 
-    /// Works out which of others' pull requests the Others tab shows.
-    pub(super) fn update_others_shown(&mut self) -> bool {
-        self.others_tab.update_shown(&self.lists, unix_now())
+    /// Works out what the tabs show: which of others' pull requests the
+    /// Others filters pass, then what the search finds; whether either changed.
+    pub(super) fn update_shown_lists(&mut self) -> bool {
+        let others_changed = self.others_tab.update_shown(&self.lists, unix_now());
+        let search_changed = self.update_search();
+        others_changed || search_changed
+    }
+
+    /// Works out the search's matches and "Open …" rows anew from the lists
+    /// the tabs show; whether anything changed.
+    pub(super) fn update_search(&mut self) -> bool {
+        self.search.update(&SearchedLists {
+            shown: ShownPullRequests {
+                lists: &self.lists,
+                others_shown: self.others_tab.shown(),
+            },
+            tab: self.tab,
+            watched: self.others_tab.watched(),
+            resolved: &self.resolved,
+        })
     }
 
     /// Rebuilds the sidebar rows of the shown tab, keeping the list's
     /// scroll position (a list reset alone would jump to the top).
     pub(super) fn rebuild_rows(&mut self) {
         let scroll_top = self.queue_list.logical_scroll_top();
-        self.rows = match self.tab {
+
+        // The search's "Show … in" and "Open …" rows first, then the Opened group.
+        let mut rows: Vec<QueueRow> = (0..self.search.tab_targets().len())
+            .map(QueueRow::TabTarget)
+            .chain((0..self.search.open_targets().len()).map(QueueRow::OpenTarget))
+            .collect();
+        rows.extend(QueueRow::build_opened(
+            self.search.opened(),
+            self.shown_folds().opened,
+        ));
+
+        // Then the tab's own rows.
+        let shown = self.shown_indexes();
+        rows.extend(match self.tab {
             QueueTab::Authored | QueueTab::ReviewRequested => {
-                QueueRow::build_all(self.shown_list(), &self.collapsed, &self.trees)
+                QueueRow::build_matching(self.shown_list(), &shown, self.shown_folds(), &self.trees)
             }
             QueueTab::Others => QueueRow::build_others(
-                self.others_tab.shown(),
-                &self.others_tab.repositories(&self.lists),
-                &self.collapsed,
+                self.shown_list(),
+                &shown,
+                &self.others_repositories(),
+                self.shown_folds(),
                 &self.trees,
             ),
-        };
+        });
+
+        // A query with nothing at all to show in this tab says so.
+        if !self.search.query().is_empty() && rows.is_empty() {
+            rows.push(QueueRow::NoMatches);
+        }
+        self.rows = rows;
         self.queue_list.reset(self.rows.len());
         self.queue_list.scroll_to(ListOffset {
             item_ix: scroll_top.item_ix.min(self.rows.len().saturating_sub(1)),
             offset_in_item: scroll_top.offset_in_item,
         });
+    }
+
+    /// The repositories the Others tab lists: every watched one, or while
+    /// a query is typed only those with a match.
+    fn others_repositories(&self) -> Vec<super::others_repository::OthersRepository> {
+        let repositories = self.others_tab.repositories(&self.lists);
+        match self.search.matches() {
+            None => repositories,
+            Some(matches) => {
+                let others = self.others_tab.shown();
+                repositories
+                    .into_iter()
+                    .filter(|repository| {
+                        matches.others.iter().any(|&index| {
+                            others
+                                .get(index)
+                                .is_some_and(|pull_request| pull_request.repo == repository.repo)
+                        })
+                    })
+                    .collect()
+            }
+        }
     }
 
     /// Whether pull request `number` of `repo` asks for the viewer's review.
@@ -421,24 +636,49 @@ impl ReviewQueue {
             return;
         }
         self.tab = tab;
+        // The "Open …" rows list the new tab's repositories first.
+        self.update_search();
         self.rebuild_rows();
         self.scroll_to_selection();
         self.record_view_state(cx);
         cx.notify();
     }
 
-    /// Collapses or expands a repository's group in the sidebar.
+    /// Collapses or expands a repository's group in the sidebar (saved; while
+    /// a query is typed, only for that search).
     pub(super) fn toggle_repository_group(&mut self, repo: &RepoRef, cx: &mut Context<Self>) {
-        self.collapsed.toggle_repository(repo);
-        UiStateRecorder::record_folded_groups(cx, self.collapsed.to_saved());
+        match self.fold_set() {
+            FoldSet::Saved => {
+                self.collapsed.toggle_repository(repo);
+                UiStateRecorder::record_folded_groups(cx, self.collapsed.to_saved());
+            }
+            FoldSet::Search => self.search_collapsed.toggle_repository(repo),
+        }
         self.rebuild_rows();
         cx.notify();
     }
 
-    /// Collapses or expands a stack's group in the sidebar.
+    /// Collapses or expands the Opened group in the sidebar (for this
+    /// session; while a query is typed, only for that search).
+    pub(super) fn toggle_opened_group(&mut self, cx: &mut Context<Self>) {
+        match self.fold_set() {
+            FoldSet::Saved => self.collapsed.toggle_opened(),
+            FoldSet::Search => self.search_collapsed.toggle_opened(),
+        }
+        self.rebuild_rows();
+        cx.notify();
+    }
+
+    /// Collapses or expands a stack's group in the sidebar (saved; while a
+    /// query is typed, only for that search).
     pub(super) fn toggle_stack_group(&mut self, key: &StackKey, cx: &mut Context<Self>) {
-        self.collapsed.toggle_stack(key);
-        UiStateRecorder::record_folded_groups(cx, self.collapsed.to_saved());
+        match self.fold_set() {
+            FoldSet::Saved => {
+                self.collapsed.toggle_stack(key);
+                UiStateRecorder::record_folded_groups(cx, self.collapsed.to_saved());
+            }
+            FoldSet::Search => self.search_collapsed.toggle_stack(key),
+        }
         self.rebuild_rows();
         cx.notify();
     }
@@ -456,6 +696,7 @@ impl Render for ReviewQueue {
             .on_action(cx.listener(Self::on_show_review_requested))
             .on_action(cx.listener(Self::on_show_others))
             .on_action(cx.listener(Self::on_find_in_diff))
+            .on_action(cx.listener(Self::on_find_pull_request))
             .on_action(cx.listener(Self::on_next_file))
             .on_action(cx.listener(Self::on_previous_file))
             .on_action(cx.listener(Self::on_mark_viewed_and_next))

@@ -1,5 +1,6 @@
 use gpui::{Context, Window};
 use qd_cache::QueueTab;
+use qd_github::PullRequestState;
 
 use super::ReviewQueue;
 use super::selection_origin::SelectionOrigin;
@@ -26,9 +27,56 @@ impl ReviewQueue {
                 }
                 self.refresh(cx);
             }
+            DetailEvent::PullRequestFinished {
+                id,
+                state,
+                finished_at,
+            } => self.on_pull_request_finished(*id, *state, finished_at, cx),
             DetailEvent::TargetChanged => cx.notify(),
             DetailEvent::BriefStored => self.load_brief_index(cx),
         }
+    }
+
+    /// A merge or close done here finished, maybe after another pull
+    /// request was picked meanwhile (a merge is followed for minutes): pull
+    /// request `id` takes the new state and `finished_at` as its
+    /// `updated_at` wherever it is known (its rows, its Opened copy (saved),
+    /// the selection when it is that one, its cached row), so the rows and
+    /// the header say Merged or Closed as the Actions panel does, and a
+    /// lagging list copy is never newer.
+    pub(super) fn on_pull_request_finished(
+        &mut self,
+        id: u64,
+        state: PullRequestState,
+        finished_at: &str,
+        cx: &mut Context<Self>,
+    ) {
+        // Every copy in memory, by id; the opened list is saved when it holds one.
+        let is_opened_changed = self.fetched.mark_finished(id, state, finished_at);
+        self.lists.mark_finished(id, state, finished_at);
+        if let Some(selected) = self.selected.as_mut().filter(|selected| selected.id == id) {
+            selected.state = state;
+            finished_at.clone_into(&mut selected.updated_at);
+        }
+        if is_opened_changed {
+            self.save_opened(cx);
+        }
+        self.update_shown_lists();
+        self.rebuild_rows();
+
+        // The cached row too, so a relaunch shows it finished (written before the next refresh).
+        let cache = self.services.cache.clone();
+        let finished_at = finished_at.to_owned();
+        self.finished_write_task = Some(cx.spawn(async move |_, cx| {
+            let written = cx
+                .background_executor()
+                .spawn(async move { cache.lock().set_finished_state(id, state, &finished_at) })
+                .await;
+            if let Err(error) = written {
+                eprintln!("finished pull request: state not cached: {error:#}");
+            }
+        }));
+        cx.notify();
     }
 
     /// Handles the Refresh action (cmd-r, View menu).

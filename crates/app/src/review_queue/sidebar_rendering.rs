@@ -3,7 +3,7 @@ use qd_cache::QueueTab;
 
 use super::ReviewQueue;
 use super::others_filter_rendering::{render_filter_button, render_others_empty_state};
-use super::pull_request_row_rendering::render_pull_request_row;
+use super::pull_request_row_rendering::{RowSource, render_pull_request_row};
 use super::queue_row::QueueRow;
 use super::refresh_status::RefreshStatus;
 use super::repo_group::RepoGroup;
@@ -59,9 +59,10 @@ impl ReviewQueue {
     }
 
     /// Whether the sidebar shows the Others tab's invitation to choose
-    /// repositories instead of a list.
+    /// repositories instead of a list (no row to show either: no Opened
+    /// group, no search).
     fn shows_others_empty_state(&self) -> bool {
-        self.tab() == QueueTab::Others && !self.others_tab().has_watched()
+        self.tab() == QueueTab::Others && !self.others_tab().has_watched() && self.rows().is_empty()
     }
 
     /// The divider right of the sidebar; dragging it resizes the sidebar.
@@ -81,8 +82,9 @@ impl ReviewQueue {
         )
     }
 
-    /// The Mine / To review / Others tabs atop the list, and what is going on
-    /// (refreshing, opening a layer, a failure) while it lasts.
+    /// The Mine / To review / Others tabs atop the list, the search field,
+    /// and what is going on (refreshing, opening a layer or a pull request,
+    /// a failure) while it lasts.
     fn render_sidebar_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.render_status_line();
         div()
@@ -100,16 +102,17 @@ impl ReviewQueue {
                     // reachable when large counts need more than the sidebar's width.
                     .child(div().flex_none().mx_auto().child(self.render_tabs(cx))),
             )
+            .child(self.render_search_field())
             .children(status.map(|line| div().px_3().child(line)))
     }
 
     /// The Mine / To review / Others tabs with their counts (Others: those its
-    /// filters show).
+    /// filters show; each tab's matches while a search is typed).
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tab = self.tab();
-        let authored = self.lists().authored.len();
-        let review_requested = self.lists().review_tab().len();
-        let others = self.others_tab().shown().len();
+        let authored = self.tab_count(QueueTab::Authored);
+        let review_requested = self.tab_count(QueueTab::ReviewRequested);
+        let others = self.tab_count(QueueTab::Others);
         let queue = cx.entity().downgrade();
         let show_tab = |tab| view_option(&queue, tab, ReviewQueue::show_tab);
         SegmentedControl::new("queue-tabs")
@@ -131,8 +134,21 @@ impl ReviewQueue {
             )
     }
 
-    /// The refresh state, an opening stack layer, or why one did not open.
+    /// The refresh state, an opening pull request or stack layer, or why
+    /// one did not open.
     fn render_status_line(&self) -> Option<AnyElement> {
+        if let Some(target) = self.opening_target() {
+            return Some(
+                PulsingStatus::new(
+                    "opening-pull-request",
+                    format!("Opening {}…", target.label()),
+                )
+                .into_any_element(),
+            );
+        }
+        if let Some(error) = self.open_error() {
+            return Some(render_error_status(error.clone()));
+        }
         if let Some(number) = self.opening_layer() {
             return Some(
                 PulsingStatus::new("opening-layer", format!("Opening #{number} from GitHub…"))
@@ -179,7 +195,7 @@ impl ReviewQueue {
                 render_pull_request_row(
                     self.tab(),
                     pull_request,
-                    *list_index,
+                    RowSource::Shown(*list_index),
                     selected_id == Some(pull_request.id),
                     self.has_brief(&pull_request.repo, pull_request.number),
                     now,
@@ -220,12 +236,38 @@ impl ReviewQueue {
                 )
             }
             QueueRow::StackHeader(group) => render_stack_header(index, group, self.tab(), cx),
+            QueueRow::TabTarget(target_index) => {
+                let target = self.tab_target(*target_index)?;
+                Self::render_tab_target_row(*target_index, target, cx)
+            }
+            QueueRow::OpenTarget(target_index) => {
+                let target = self.open_target(*target_index)?;
+                Self::render_open_target_row(*target_index, target, cx)
+            }
+            QueueRow::OpenedHeader {
+                pull_requests,
+                is_collapsed,
+            } => Self::render_opened_header(*pull_requests, *is_collapsed, cx),
+            QueueRow::Opened(opened_index) => {
+                let pull_request = self.lists().opened.get(*opened_index)?;
+                render_pull_request_row(
+                    self.tab(),
+                    pull_request,
+                    RowSource::Opened(pull_request.id),
+                    selected_id == Some(pull_request.id),
+                    self.has_brief(&pull_request.repo, pull_request.number),
+                    now,
+                    cx,
+                )
+            }
+            QueueRow::NoMatches => self.render_no_matches(),
         };
         // Inset from the sidebar's edges; the row keeps the full width inside
         // (`w_full`: the list's width bounds it, so wrapping content such as
         // filter chips wraps instead of widening the row).
-        // A repository after the first starts below a divider.
-        let starts_later_group = index > 0 && matches!(row, QueueRow::RepoHeader(_));
+        // A repository (or the Opened group) after the first starts below a divider.
+        let starts_later_group =
+            index > 0 && matches!(row, QueueRow::RepoHeader(_) | QueueRow::OpenedHeader { .. });
         Some(
             div()
                 .w_full()

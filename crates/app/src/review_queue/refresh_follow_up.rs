@@ -7,10 +7,10 @@ use super::selection_origin::SelectionOrigin;
 /// after its hold is recorded: the listed stacks' layers, and the commits of
 /// the pull request on screen, whatever the selection's origin. A refresh
 /// reloads a pull request only for a newer `updated_at`, which comes from a
-/// search index that can lag behind a push, and a stack layer or a finished
-/// pull request in no list gets no newer one at all; so the shown one's
-/// commits are asked for on every successful refresh: one conditional
-/// request, free when the pull request is unchanged.
+/// search index that can lag behind a push, and a pull request in no list
+/// (a stack layer, a finished or an opened one) gets no newer one at all;
+/// so the shown one's commits are asked for on every successful refresh:
+/// one conditional request, free when the pull request is unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshFollowUp {
     /// The refresh failed, GitHub asked to wait, or there is no client
@@ -47,7 +47,8 @@ impl RefreshFollowUp {
                 Some(
                     SelectionOrigin::Listed
                     | SelectionOrigin::StackLayer
-                    | SelectionOrigin::Finished,
+                    | SelectionOrigin::Finished
+                    | SelectionOrigin::Opened,
                 ),
                 RefreshedVersion::Unchanged,
             ) => Self::StacksAndShownRevision,
@@ -60,17 +61,19 @@ mod tests {
     use super::*;
 
     /// Every origin.
-    const ORIGINS: [SelectionOrigin; 3] = [
+    const ORIGINS: [SelectionOrigin; 4] = [
         SelectionOrigin::Listed,
         SelectionOrigin::StackLayer,
         SelectionOrigin::Finished,
+        SelectionOrigin::Opened,
     ];
 
     /// Every origin re-checks a selection whose version the refresh did not
     /// change: listed with the same `updated_at` (a lagging search index, or
     /// a selection restored from the cache that the lists still show), a
     /// stack layer in no list (also what a cached selection restored at
-    /// launch outside the lists is), and a pull request finished here.
+    /// launch outside the lists is), a pull request finished here, and one
+    /// opened by number (the refresh never fetches it).
     #[test]
     fn every_origin_rechecks_an_unchanged_version() {
         for origin in ORIGINS {

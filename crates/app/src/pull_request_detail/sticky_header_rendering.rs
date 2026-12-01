@@ -8,7 +8,7 @@ use qd_github::PullRequest;
 
 use super::pull_request_detail::PullRequestDetail;
 use crate::avatar_images::Avatar;
-use crate::controls::{HoverExpand, RevealMotion};
+use crate::controls::{HoverExpand, Pill, RevealMotion};
 use crate::markdown_view::is_openable;
 use crate::theme;
 
@@ -127,6 +127,8 @@ impl PullRequestDetail {
             .text_xs()
             .text_color(theme::muted())
             .child(title)
+            // A merged or closed pull request says so beside its title.
+            .children(Pill::pull_request_state(pull_request.state))
             .child(self.render_header_tabs(tabs_visibility, window, cx))
             .child(branch);
 

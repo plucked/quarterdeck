@@ -76,6 +76,9 @@ color_tokens! {
     hunk_background,
     /// File status badge for a renamed file; local notes.
     renamed,
+    /// A merged pull request's ring and mark in the sidebar (the palette's
+    /// keyword color, GitHub's purple in most themes).
+    merged,
 }
 
 /// The color of a syntax token of `kind`.

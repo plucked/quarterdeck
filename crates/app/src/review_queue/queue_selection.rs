@@ -5,6 +5,7 @@ use qd_github::PullRequest;
 use super::ReviewQueue;
 use super::queue_row::QueueRow;
 use super::restore_phase::RestorePhase;
+use super::saved_selection_lookup::SavedSelectionLookup;
 use super::selection_origin::SelectionOrigin;
 use super::selection_restore::SelectionRestore;
 use super::startup_selection::StartupSelection;
@@ -47,10 +48,12 @@ impl ReviewQueue {
         if self.selected.as_ref().map(|selected| selected.id) == Some(pull_request.id) {
             return;
         }
-        // A choice by the user replaces whatever was being restored.
+        // A choice by the user replaces whatever was being restored or opened.
         self.pending_restore = None;
         self.opening_layer = None;
         self.layer_error = None;
+        self.opening = None;
+        self.open_error = None;
         self.set_selected(Some(pull_request), origin, None, cx);
         self.scroll_to_selection();
         self.record_view_state(cx);
@@ -89,7 +92,11 @@ impl ReviewQueue {
         }
         match selection {
             StartupSelection::Stack(key) => self.open_stack(&key, cx),
-            StartupSelection::PullRequest(index) => self.select(index, cx),
+            // The index is Mine's whole list, which a typed search may narrow on screen.
+            StartupSelection::PullRequest(index) => {
+                let pull_request = self.lists.authored[index].clone();
+                self.select_pull_request(pull_request, SelectionOrigin::Listed, cx);
+            }
             StartupSelection::Wait | StartupSelection::Complete => {}
         }
         // These helpers also serve explicit clicks; only an automatic pick keeps waiting.
@@ -121,31 +128,33 @@ impl ReviewQueue {
         cx.notify();
     }
 
-    /// Matches the selection saved before the relaunch: in the lists, or
-    /// at launch also among cached pull requests in no list (a stack layer
-    /// opened from the map). Selects it with its scroll position, keeps
+    /// Matches the selection saved before the relaunch: in the lists, among
+    /// the opened ones, or at launch also among cached pull requests in no
+    /// list (a stack layer opened from the map). Selects it with its scroll position, keeps
     /// waiting for the refreshed lists, or drops it.
     pub(super) fn restore_selection(&mut self, phase: RestorePhase, cx: &mut Context<Self>) {
         let Some(pending) = &self.pending_restore else {
             return;
         };
-        let listed = self.lists.find_by_id(pending.pull_request_id).cloned();
-        let (found, origin) = match (listed, phase) {
-            (Some(listed), _) => (Some(listed), SelectionOrigin::Listed),
-            (None, RestorePhase::Cached) => (
-                self.services
-                    .cache
-                    .lock()
-                    .pull_request(pending.pull_request_id)
-                    .ok()
-                    .flatten(),
-                SelectionOrigin::StackLayer,
-            ),
-            (
-                None,
-                RestorePhase::Refreshing | RestorePhase::Refreshed | RestorePhase::Unavailable,
-            ) => (None, SelectionOrigin::Listed),
-        };
+        let (found, origin) =
+            match SavedSelectionLookup::find(&self.lists, pending.pull_request_id, phase) {
+                SavedSelectionLookup::Listed(listed) => {
+                    (Some(listed.clone()), SelectionOrigin::Listed)
+                }
+                SavedSelectionLookup::Opened(opened) => {
+                    (Some(opened.clone()), SelectionOrigin::Opened)
+                }
+                SavedSelectionLookup::CachedAlone => (
+                    self.services
+                        .cache
+                        .lock()
+                        .pull_request(pending.pull_request_id)
+                        .ok()
+                        .flatten(),
+                    SelectionOrigin::StackLayer,
+                ),
+                SavedSelectionLookup::Missing => (None, SelectionOrigin::Listed),
+            };
         match SelectionRestore::decide(found.as_ref(), phase) {
             SelectionRestore::Select(pull_request) => {
                 // The detail scroll waits for the files; the list scrolls to the row now.
@@ -206,6 +215,13 @@ impl ReviewQueue {
                         .group(key)
                         .and_then(|tree| tree.entries.get(*entry))
                         .is_some_and(|node| self.is_selected(&key.repo, node.number));
+                }
+                if let QueueRow::Opened(index) = row {
+                    return self
+                        .lists
+                        .opened
+                        .get(*index)
+                        .is_some_and(|opened| opened.id == selected_id);
                 }
                 row.pull_request_index().is_some_and(|index| {
                     list.get(index)

@@ -22,6 +22,9 @@ pub enum GitHubError {
     /// GitHub answered for `to` (both `owner/name`).
     #[error("{from} is now {to}; change it in Settings → Repositories")]
     Moved { from: String, to: String },
+    /// A pull request was asked for by number, and the number is an issue's.
+    #[error("#{number} is an issue, not a pull request")]
+    NotAPullRequest { number: u64 },
     /// GitHub answered with a non-success HTTP status; `body` as sent, shown
     /// by its `message` when it is GitHub's JSON error.
     #[error("GitHub API returned {status}: {}", api_message(body))]

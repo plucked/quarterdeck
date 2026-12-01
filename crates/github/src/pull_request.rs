@@ -1,4 +1,6 @@
-use crate::{Label, PullRequestBranches, RepoRef, StackMembership, User, ViewerReview};
+use crate::{
+    Label, PullRequestBranches, PullRequestState, RepoRef, StackMembership, User, ViewerReview,
+};
 
 /// A pull request, normalized from the search API's issue shape, with its
 /// place in a stack filled in from GraphQL.
@@ -16,6 +18,8 @@ pub struct PullRequest {
     pub author: User,
     pub html_url: String,
     pub draft: bool,
+    /// Open, closed or merged, as the search or issues API last told.
+    pub state: PullRequestState,
     pub created_at: String,
     pub updated_at: String,
     /// Its labels, in GitHub's order.

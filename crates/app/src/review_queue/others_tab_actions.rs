@@ -14,7 +14,7 @@ impl ReviewQueue {
     pub(super) fn toggle_others_filter_panel(&mut self, repo: &RepoRef, cx: &mut Context<Self>) {
         self.others_tab_mut().toggle_filter_panel(repo);
         // The opened filter's chips are counted now, not while drawing.
-        self.update_others_shown();
+        self.update_shown_lists();
         if self.is_repository_collapsed(repo) {
             self.toggle_repository_group(repo, cx);
             return;
@@ -32,7 +32,7 @@ impl ReviewQueue {
     ) {
         let filter = self.others_tab_mut().change_filter(repo, change);
         UiStateRecorder::record_others_filter(cx, repo.clone(), filter);
-        self.update_others_shown();
+        self.update_shown_lists();
         self.rebuild_rows();
         cx.notify();
     }
@@ -73,7 +73,7 @@ impl ReviewQueue {
         if !self.others_tab_mut().set_watched(&watched) {
             return;
         }
-        self.update_others_shown();
+        self.update_shown_lists();
         self.rebuild_rows();
         self.refresh(cx);
         cx.notify();

@@ -2,7 +2,7 @@
 //! here, beside their stores, because `qd-github` knows nothing of SQLite;
 //! each column's CHECK lists the same values.
 
-use qd_github::{LineSide, ReviewEvent, ViewerReview};
+use qd_github::{LineSide, PullRequestState, ReviewEvent, ViewerReview};
 
 const VIEWER_REVIEWS: [ViewerReview; 4] = [
     ViewerReview::Approved,
@@ -16,6 +16,11 @@ const REVIEW_EVENTS: [ReviewEvent; 3] = [
     ReviewEvent::RequestChanges,
 ];
 const LINE_SIDES: [LineSide; 2] = [LineSide::Old, LineSide::New];
+const PULL_REQUEST_STATES: [PullRequestState; 3] = [
+    PullRequestState::Open,
+    PullRequestState::Closed,
+    PullRequestState::Merged,
+];
 
 /// The value stored in `pull_requests.viewer_review` for `review`.
 pub(crate) fn viewer_review_as_sql_text(review: ViewerReview) -> &'static str {
@@ -32,6 +37,22 @@ pub(crate) fn viewer_review_from_sql_text(text: &str) -> Option<ViewerReview> {
     VIEWER_REVIEWS
         .into_iter()
         .find(|review| viewer_review_as_sql_text(*review) == text)
+}
+
+/// The value stored in `pull_requests.state` for `state`.
+pub(crate) fn pull_request_state_as_sql_text(state: PullRequestState) -> &'static str {
+    match state {
+        PullRequestState::Open => "open",
+        PullRequestState::Closed => "closed",
+        PullRequestState::Merged => "merged",
+    }
+}
+
+/// Decodes a stored pull request state; `None` for anything else.
+pub(crate) fn pull_request_state_from_sql_text(text: &str) -> Option<PullRequestState> {
+    PULL_REQUEST_STATES
+        .into_iter()
+        .find(|state| pull_request_state_as_sql_text(*state) == text)
 }
 
 /// The value stored in `review_summaries.event` for `event`.
@@ -69,14 +90,20 @@ pub(crate) fn line_side_from_sql_text(text: &str) -> Option<LineSide> {
 mod tests {
     use super::*;
 
-    /// Every viewer review, review event and line side decodes from the
-    /// text it is stored as.
+    /// Every viewer review, pull request state, review event and line side
+    /// decodes from the text it is stored as.
     #[test]
     fn github_enums_round_trip_through_sql_text() {
         for review in VIEWER_REVIEWS {
             assert_eq!(
                 viewer_review_from_sql_text(viewer_review_as_sql_text(review)),
                 Some(review)
+            );
+        }
+        for state in PULL_REQUEST_STATES {
+            assert_eq!(
+                pull_request_state_from_sql_text(pull_request_state_as_sql_text(state)),
+                Some(state)
             );
         }
         for event in REVIEW_EVENTS {

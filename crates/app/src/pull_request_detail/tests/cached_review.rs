@@ -23,6 +23,7 @@ pub(in crate::pull_request_detail) fn pull_request(id: u64, version: &str) -> Pu
         },
         html_url: String::new(),
         draft: false,
+        state: qd_github::PullRequestState::Open,
         created_at: "start".into(),
         updated_at: version.into(),
         labels: vec![],

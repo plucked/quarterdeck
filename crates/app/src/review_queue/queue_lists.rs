@@ -2,15 +2,19 @@ use qd_github::{PullRequest, RepoRef};
 
 /// The queue's lists: the viewer's own pull requests, those that request
 /// the viewer's review, others' the viewer has reviewed (GitHub takes the
-/// viewer off the requested reviewers once a review is in), and others' in
-/// the watched repositories (before their filters). A pull request can be
-/// in more than one.
+/// viewer off the requested reviewers once a review is in), others' in the
+/// watched repositories (before their filters), and those the viewer
+/// opened by number or link (any state; shown atop every tab, ruled by
+/// `opened_pull_requests.rs`). A pull request can be in more than one of
+/// the first four; after a refresh, `opened` holds none a tab shows
+/// (`ShownPullRequests`).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct QueueLists {
     pub authored: Vec<PullRequest>,
     pub review_requested: Vec<PullRequest>,
     pub reviewed: Vec<PullRequest>,
     pub others: Vec<PullRequest>,
+    pub opened: Vec<PullRequest>,
 }
 
 impl QueueLists {
@@ -19,7 +23,8 @@ impl QueueLists {
         &self.review_requested
     }
 
-    /// Every listed pull request: authored, review requested, reviewed, then others.
+    /// Every pull request of the regular lists: authored, review requested,
+    /// reviewed, then others (not the opened ones).
     pub fn iter(&self) -> impl Iterator<Item = &PullRequest> {
         self.authored
             .iter()
@@ -28,15 +33,17 @@ impl QueueLists {
             .chain(&self.others)
     }
 
-    /// The listed pull request with GitHub id `id`.
+    /// The pull request with GitHub id `id` in a regular list.
     pub fn find_by_id(&self, id: u64) -> Option<&PullRequest> {
         self.iter().find(|pull_request| pull_request.id == id)
     }
 
-    /// The listed pull request `number` of `repo`.
+    /// The pull request `number` of `repo` in a regular list (the
+    /// repository's case aside).
     pub fn find_by_number(&self, repo: &RepoRef, number: u64) -> Option<&PullRequest> {
-        self.iter()
-            .find(|pull_request| pull_request.number == number && &pull_request.repo == repo)
+        self.iter().find(|pull_request| {
+            pull_request.number == number && pull_request.repo.is_same_as(repo)
+        })
     }
 }
 
@@ -61,6 +68,7 @@ mod tests {
             },
             html_url: String::new(),
             draft: false,
+            state: qd_github::PullRequestState::Open,
             created_at: String::new(),
             updated_at: updated_at.into(),
             labels: Vec::new(),

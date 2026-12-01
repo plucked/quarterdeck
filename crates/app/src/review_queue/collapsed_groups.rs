@@ -5,12 +5,15 @@ use qd_github::RepoRef;
 
 use super::stack_key::StackKey;
 
-/// The sidebar groups the user folded: repositories and stacks. Saved as
-/// UI state ([`FoldedGroups`]), so they stay folded across launches.
+/// The sidebar groups the user folded: repositories and stacks, saved as
+/// UI state ([`FoldedGroups`]), so they stay folded across launches; and
+/// the Opened group, for this session only.
 #[derive(Debug, Default)]
 pub struct CollapsedGroups {
     pub repositories: HashSet<RepoRef>,
     pub stacks: HashSet<StackKey>,
+    /// Whether the Opened group is folded (not saved).
+    pub opened: bool,
 }
 
 impl CollapsedGroups {
@@ -27,6 +30,7 @@ impl CollapsedGroups {
                     branch_root: stack.branch_root,
                 })
                 .collect(),
+            opened: false,
         }
     }
 
@@ -51,6 +55,11 @@ impl CollapsedGroups {
         if !self.repositories.remove(repo) {
             self.repositories.insert(repo.clone());
         }
+    }
+
+    /// Folds the Opened group, or unfolds it.
+    pub fn toggle_opened(&mut self) {
+        self.opened = !self.opened;
     }
 
     /// Folds stack `key`'s group, or unfolds it.

@@ -12,6 +12,9 @@ impl PullRequestListKey {
     pub const AUTHORED: Self = Self("authored");
     /// Others' open pull requests in the watched repositories.
     pub const OTHERS: Self = Self("others");
+    /// Pull requests the viewer opened by number or link (any state, at
+    /// most 20, newest first); being in a list keeps them from expiring.
+    pub const OPENED: Self = Self("opened");
 
     /// The key as stored in SQLite.
     pub fn as_str(self) -> &'static str {

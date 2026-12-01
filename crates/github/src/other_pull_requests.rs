@@ -1,7 +1,5 @@
 use std::collections::HashSet;
 
-use serde::de::IgnoredAny;
-
 use crate::github_client::PAGE_SIZE;
 use crate::pull_request_lookup_query::{PullRequestLookupData, pull_request_lookup_query};
 use crate::search_issue::SearchIssue;
@@ -10,26 +8,15 @@ use crate::{GitHubClient, GitHubError, OtherPullRequestsUpdate, PullRequest, Rep
 /// Pages of 100 issues and pull requests followed per repository and
 /// refresh (2000 items), so a huge repository cannot stall the refresh.
 const MAX_ISSUE_PAGES: usize = 20;
-/// An issue's `state` while it is open.
-const OPEN_STATE: &str = "open";
 /// Pull requests whose branches and viewer review one GraphQL request
 /// looks up (one point of the GraphQL budget each).
 const BRANCH_LOOKUPS_PER_REQUEST: usize = 100;
 
-/// An item of `GET /repos/{o}/{r}/issues`: an issue or a pull request
-/// (issue-shaped, with the issue's id like the search results).
-#[derive(serde::Deserialize)]
-struct RepositoryIssue {
-    #[serde(flatten)]
-    issue: SearchIssue,
-    state: String,
-    /// Present only on pull requests.
-    pull_request: Option<IgnoredAny>,
-}
-
-/// The items one sync read, newest first, each once.
+/// The items one sync read (issues and pull requests of
+/// `GET /repos/{o}/{r}/issues`, with the issue's id like the search
+/// results), newest first, each once.
 struct RepositoryIssues {
-    items: Vec<RepositoryIssue>,
+    items: Vec<SearchIssue>,
     /// Whether the pages ran out before [`MAX_ISSUE_PAGES`]: every item
     /// asked for was read.
     is_complete: bool,
@@ -95,7 +82,7 @@ impl GitHubClient {
         let next_synced_until = fetched
             .items
             .iter()
-            .map(|item| item.issue.updated_at.as_str())
+            .map(|item| item.updated_at.as_str())
             .max()
             .map(str::to_owned)
             .or_else(|| match &mode {
@@ -109,16 +96,15 @@ impl GitHubClient {
             SyncMode::Full => Vec::new(),
             SyncMode::Since(_) => known
                 .iter()
-                .filter(|pull_request| !changed.iter().any(|item| item.issue.id == pull_request.id))
+                .filter(|pull_request| !changed.iter().any(|item| item.id == pull_request.id))
                 .cloned()
                 .collect(),
         };
         pull_requests.extend(changed.into_iter().filter_map(|item| {
-            let is_others_open_pull_request = item.pull_request.is_some()
-                && item.state == OPEN_STATE
-                && item.issue.user.login != viewer_login;
+            let is_others_open_pull_request =
+                item.is_pull_request() && item.is_open() && item.user.login != viewer_login;
             is_others_open_pull_request
-                .then(|| item.issue.into_pull_request())
+                .then(|| item.into_pull_request())
                 .flatten()
         }));
         pull_requests.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
@@ -203,11 +189,11 @@ impl GitHubClient {
             &format!("{}/issues", repo.api_url()),
             &parameters,
             mode.page_limit(),
-            &mut |page: Vec<RepositoryIssue>| {
+            &mut |page: Vec<SearchIssue>| {
                 // GitHub answers a renamed repository under its new name; say so instead of listing it apart.
                 if let Some(moved_to) = page
                     .iter()
-                    .filter_map(|item| RepoRef::from_api_url(&item.issue.repository_url))
+                    .filter_map(|item| RepoRef::from_api_url(&item.repository_url))
                     .find(|actual| actual != repo)
                 {
                     return Err(GitHubError::Moved {
@@ -217,10 +203,7 @@ impl GitHubClient {
                 }
 
                 // An item updated while paging moves up, so the next page can repeat one: keep it once.
-                items.extend(
-                    page.into_iter()
-                        .filter(|item| seen_ids.insert(item.issue.id)),
-                );
+                items.extend(page.into_iter().filter(|item| seen_ids.insert(item.id)));
                 Ok(())
             },
         )?;
@@ -266,8 +249,8 @@ mod tests {
              "labels": [],
              "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-03T00:00:00Z"}
         ]"#;
-        let items: Vec<RepositoryIssue> = serde_json::from_str(json).unwrap();
-        assert!(items[0].pull_request.is_some() && items[0].state == OPEN_STATE);
-        assert!(items[1].pull_request.is_none());
+        let items: Vec<SearchIssue> = serde_json::from_str(json).unwrap();
+        assert!(items[0].is_pull_request() && items[0].is_open());
+        assert!(!items[1].is_pull_request());
     }
 }

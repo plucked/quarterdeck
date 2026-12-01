@@ -46,6 +46,7 @@ mod tests {
             },
             html_url: String::new(),
             draft: false,
+            state: qd_github::PullRequestState::Open,
             created_at: String::new(),
             updated_at: String::new(),
             branches: None,

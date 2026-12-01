@@ -1,12 +1,15 @@
 use std::time::{Duration, Instant};
 
 use gpui::{BackgroundExecutor, Context};
-use qd_github::{GitHubClient, GitHubError, MergeMethod, MergeOptions, MergeOutcome, RepoRef};
+use qd_github::{
+    GitHubClient, GitHubError, MergeMethod, MergeOptions, MergeOutcome, PullRequestState, RepoRef,
+};
 
 use super::action_panel::{ActionPanel, ArmedAction, ConfirmedAction, PanelAction};
 use super::detail_event::DetailEvent;
 use super::operation_status::OperationStatus;
 use super::pull_request_detail::PullRequestDetail;
+use crate::display_text::{github_timestamp, unix_now};
 
 /// Time between looks at an asynchronous merge GitHub is still running.
 const MERGE_POLL_INTERVAL: Duration = Duration::from_millis(1500);
@@ -155,7 +158,8 @@ impl PullRequestDetail {
             let repo = pull_request.repo.clone();
             let number = pull_request.number;
 
-            // The action itself: start a merge, or close.
+            // The action itself: start a merge, or close (GitHub's answer may say when it closed).
+            let mut reported_finish = None;
             let started = match command {
                 ConfirmedAction::Merge {
                     method,
@@ -177,13 +181,19 @@ impl PullRequestDetail {
                         .spawn(async move { close_client.close_pull_request(&close_repo, number) })
                         .await
                         // A closed pull request is finished the way a merged one is.
-                        .map(|()| MergeOutcome::Merged)
+                        .map(|closed_at| {
+                            reported_finish = closed_at;
+                            MergeOutcome::Merged
+                        })
                 }
             };
 
             // GitHub merges in the background: follow it until it says how it ended.
             let outcome =
                 follow_merge(&client, &repo, number, started, cx.background_executor()).await;
+
+            // When it finished: GitHub's time for a close, else now (a merge's answer names none).
+            let finished_at = reported_finish.unwrap_or_else(|| github_timestamp(unix_now()));
 
             // The branch goes once the pull request is merged or closed (not while queued).
             let mut branch_error = None;
@@ -208,6 +218,9 @@ impl PullRequestDetail {
                         panel.progress = progress;
                         panel.armed = None;
                     }
+                    if let Some(state) = finished_state(armed, &outcome) {
+                        detail.record_finished_state(pull_request.id, state, finished_at, cx);
+                    }
                     if is_done {
                         cx.emit(DetailEvent::PullRequestChanged(pull_request.id));
                     }
@@ -220,6 +233,29 @@ impl PullRequestDetail {
             panel.task = Some(task);
         }
         cx.notify();
+    }
+}
+
+impl PullRequestDetail {
+    /// A merge or close done here is pull request `id`'s state from now on,
+    /// stamped with its finish time (its `updated_at`), so a lagging list
+    /// copy is never newer: the shown copy takes both, and the queue is told.
+    fn record_finished_state(
+        &mut self,
+        id: u64,
+        state: PullRequestState,
+        finished_at: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(shown) = self.pull_request.as_mut().filter(|shown| shown.id == id) {
+            shown.state = state;
+            shown.updated_at.clone_from(&finished_at);
+        }
+        cx.emit(DetailEvent::PullRequestFinished {
+            id,
+            state,
+            finished_at,
+        });
     }
 }
 
@@ -283,5 +319,59 @@ fn action_result(
             OperationStatus::Failed(format!("GitHub did not merge it: {message}").into())
         }
         (_, Err(error)) => OperationStatus::Failed(format!("{error:#}").into()),
+    }
+}
+
+/// The state a finished action leaves the pull request in: merged after a
+/// merge GitHub reports merged, closed after a close; nothing for a merge
+/// still running, queued or refused, a failure, or a branch deletion.
+fn finished_state(
+    armed: ArmedAction,
+    outcome: &Result<MergeOutcome, GitHubError>,
+) -> Option<PullRequestState> {
+    match (armed, outcome) {
+        (ArmedAction::Merge | ArmedAction::AdminMerge, Ok(MergeOutcome::Merged)) => {
+            Some(PullRequestState::Merged)
+        }
+        (ArmedAction::Close, Ok(_)) => Some(PullRequestState::Closed),
+        (
+            ArmedAction::Merge | ArmedAction::AdminMerge,
+            Ok(MergeOutcome::Pending { .. } | MergeOutcome::Enqueued | MergeOutcome::Failed(_)),
+        )
+        | (ArmedAction::DeleteBranch, _)
+        | (_, Err(_)) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a merge GitHub finished or a close changes the state.
+    #[test]
+    fn finished_state_follows_the_outcome() {
+        let merged = Ok(MergeOutcome::Merged);
+        assert_eq!(
+            finished_state(ArmedAction::Merge, &merged),
+            Some(PullRequestState::Merged)
+        );
+        assert_eq!(
+            finished_state(ArmedAction::AdminMerge, &merged),
+            Some(PullRequestState::Merged)
+        );
+        assert_eq!(
+            finished_state(ArmedAction::Close, &merged),
+            Some(PullRequestState::Closed)
+        );
+        assert_eq!(
+            finished_state(ArmedAction::Merge, &Ok(MergeOutcome::Enqueued)),
+            None
+        );
+        assert_eq!(finished_state(ArmedAction::DeleteBranch, &merged), None);
+        let refused = Err(GitHubError::Api {
+            status: 500,
+            body: String::new(),
+        });
+        assert_eq!(finished_state(ArmedAction::Merge, &refused), None);
     }
 }
