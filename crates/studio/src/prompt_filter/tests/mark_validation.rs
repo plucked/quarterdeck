@@ -93,3 +93,29 @@ fn echoed_unknown_paths_are_bounded() {
     assert_eq!(issue.index, Some(0));
     assert!(issue.path.as_ref().unwrap().chars().count() <= 512);
 }
+
+/// Control characters and bidirectional controls are removed before the
+/// reason is checked: line breaks count as spaces, and a reason of nothing else is empty.
+#[test]
+fn reasons_lose_control_and_bidi_characters() {
+    let mut draft = draft(&["a.rs", "b.rs"]);
+
+    // A reason with a line break, an escape, an override and an isolate keeps only its text.
+    let accepted = draft.mark(&[entry(
+        "a.rs",
+        "Only\nrenames\u{1b}[31m \u{202E}a local\u{2066}.\u{200F}",
+    )]);
+    assert_eq!(accepted.status, FilterStatus::Accepted);
+    assert_eq!(draft.matches(0, 10).matches[0].reason, "Only renames[31m a local.");
+
+    // Nothing but controls is empty.
+    let rejected = draft.mark(&[entry("b.rs", "\u{202E}\u{0007}\u{200E} \u{061C}")]);
+    assert_eq!(rejected.issues[0].code, FilterIssueCode::EmptyReason);
+
+    // The length counts what is left: controls past the limit do not make it too long.
+    let padded = format!("{}{}", "x".repeat(MAX_REASON_CHARS), "\u{202E}".repeat(20));
+    assert_eq!(
+        draft.mark(&[entry("b.rs", &padded)]).status,
+        FilterStatus::Accepted
+    );
+}

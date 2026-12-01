@@ -11,6 +11,12 @@ use super::{
 const CONTRACT_VERSION: &str = "prompt-filter-v1";
 /// The most issues a rejected call returns; `issue_count` still counts all.
 const MAX_RETURNED_ISSUES: usize = 64;
+/// Unicode's bidirectional controls (embeddings, overrides, isolates and
+/// marks), which can make a shown reason read other than its text.
+const BIDI_CONTROLS: [char; 12] = [
+    '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}',
+    '\u{2068}', '\u{2069}', '\u{200E}', '\u{200F}', '\u{061C}',
+];
 /// The most matches one page returns.
 const MAX_MATCH_PAGE_ENTRIES: usize = 256;
 /// The most path and reason text one match page carries; a page always holds
@@ -274,18 +280,24 @@ impl PromptFilterDraft {
     }
 }
 
-/// The entry's reason with its whitespace collapsed to single spaces, or the
-/// issue that it is empty or longer than `MAX_REASON_CHARS`.
+/// The entry's reason with its whitespace collapsed to single spaces and
+/// other control characters and bidirectional controls removed (the app
+/// shows it as one line of plain text), or the issue that what is left is
+/// empty or longer than `MAX_REASON_CHARS`.
 fn checked_reason(
     index: usize,
     entry: &PromptFilterMatch,
     issues: &mut Vec<FilterIssue>,
 ) -> Option<String> {
-    let reason = entry
+    let shown: String = entry
         .reason
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+        .chars()
+        .filter(|character| {
+            character.is_whitespace()
+                || !(character.is_control() || BIDI_CONTROLS.contains(character))
+        })
+        .collect();
+    let reason = shown.split_whitespace().collect::<Vec<_>>().join(" ");
     let length = reason.chars().count();
     match (reason.is_empty(), length > MAX_REASON_CHARS) {
         (true, _) => {
