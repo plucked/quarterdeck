@@ -11,7 +11,7 @@
 //! - `draft_response.rs`, `draft_status.rs`: typed command outcomes.
 //! - `draft_view.rs`, `bucket_summary.rs`: accepted draft metadata.
 //! - `guided_review_draft.rs`: revisioned, replayable draft commands and sealing.
-//! - `canonical_digest.rs`, `readiness_receipt.rs`: content-bound finish receipts.
+//! - `canonical_digest.rs`, `readiness_receipt.rs`: content-bound finish receipts (the digest also seals prompt filter receipts).
 //! - `tests/`: repair, replay, coverage and receipt scenarios.
 
 mod bucket_candidate;
@@ -34,6 +34,7 @@ mod readiness_receipt;
 pub use bucket_candidate::BucketCandidate;
 pub use bucket_summary::BucketSummary;
 pub(crate) use bucket_validation::{validate_bucket, validate_legacy_paths};
+pub(crate) use canonical_digest::CanonicalDigest;
 pub use coverage_summary::CoverageSummary;
 pub use draft_response::DraftResponse;
 pub use draft_status::DraftStatus;
