@@ -5,6 +5,7 @@ use super::pull_request_detail::PullRequestDetail;
 use crate::app_commands::PreviousDiffMatch;
 use crate::controls::{Button, TextTooltip};
 use crate::diff_view::{CellMatches, DiffSide};
+use crate::file_path_parts::FilePathParts;
 use crate::theme;
 
 impl PullRequestDetail {
@@ -41,7 +42,7 @@ impl PullRequestDetail {
     pub(super) fn render_diff_find(&self, cx: &Context<Self>) -> Option<Div> {
         let find = self.diff_find.as_ref()?;
         let path = self.loaded_files().get(find.file)?.filename();
-        let name = path.rsplit('/').next().unwrap_or(path);
+        let name = FilePathParts::of(path).name();
         let count = find.matches.occurrences.len();
         let label = if find.input.read(cx).text().is_empty() {
             String::new()

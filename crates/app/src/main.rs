@@ -16,6 +16,7 @@
 //! - `shared_cache.rs`: `SharedCache`, the cache shared between views and background tasks.
 //! - `fetch_stack.rs`: gets a stack's layers from the cache, and checks them with GitHub.
 //! - `word_range_at.rs`: the word around an offset, for double-click selection.
+//! - `file_path_parts.rs`: `FilePathParts`, a file path split into its directory and its file name.
 //! - `theme/`: the eight color themes, the active one's colors, and the fonts.
 //! - `bundled_assets/`: the fonts and icons built into the binary, registered with and served to gpui.
 //! - `diff_line_sides.rs`: a diff line's number on the old or new side, and a brief anchor's side as one.
@@ -52,6 +53,7 @@ mod display_text;
 mod distinct_repositories;
 mod facet_chips;
 mod fetch_stack;
+mod file_path_parts;
 mod launch_app;
 mod main_window;
 mod markdown_view;

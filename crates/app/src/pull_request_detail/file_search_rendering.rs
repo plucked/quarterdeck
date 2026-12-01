@@ -7,8 +7,9 @@ use super::navigation_file_target::NavigationFileTarget;
 use super::pull_request_detail::PullRequestDetail;
 use super::search_preview::SearchPreview;
 use super::search_scope::SearchScope;
-use crate::controls::{Button, CheckState, Checkbox, NumberFlow, TextTooltip};
+use crate::controls::{Button, CheckState, Checkbox, FilePathLabel, NumberFlow, TextTooltip};
 use crate::controls::{FoldChevron, FoldState};
+use crate::file_path_parts::FilePathParts;
 use crate::scrollbar::{ScrollbarTarget, VerticalScrollbar};
 use crate::theme;
 
@@ -158,10 +159,8 @@ impl PullRequestDetail {
             return div().into_any_element();
         };
         let viewed = self.file_review().is_viewed(loaded.filename());
-        let (parent, name) = loaded
-            .filename()
-            .rsplit_once('/')
-            .unwrap_or(("", loaded.filename()));
+        let parts = FilePathParts::of(loaded.filename());
+        let (parent, name) = (parts.parent(), parts.name());
         div()
             .id((prefix, file))
             .w_full()
@@ -330,13 +329,10 @@ impl PullRequestDetail {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(loaded.filename().to_owned()),
-                    )
+                    .child(div().flex_1().min_w_0().child(FilePathLabel::new(
+                        "search-preview-path",
+                        loaded.filename().to_owned(),
+                    )))
                     .child(Button::new("search-show-diff", "Show diff").on_click(
                         cx.listener(move |detail, _, _, cx| detail.show_file_in_diff(file, cx)),
                     )),

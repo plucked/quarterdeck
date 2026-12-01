@@ -1,12 +1,12 @@
-use gpui::{AnyElement, Context, FontWeight, IntoElement, SharedString, div, prelude::*};
+use gpui::{AnyElement, Context, IntoElement, SharedString, div, prelude::*};
 use qd_cache::{NoteDestination, ReviewNote};
 use qd_github::{PullRequestReviewState, ReviewEvent};
 
 use super::comment_card_rendering::element_id;
 use super::lines_label::note_lines_label;
 use super::pull_request_detail::PullRequestDetail;
-use crate::controls::NumberFlow;
 use crate::controls::{Button, SectionLabel, SegmentedControl, view_option};
+use crate::controls::{FilePathLabel, NumberFlow};
 use crate::text_area::MarkdownEditor;
 use crate::theme;
 
@@ -221,17 +221,16 @@ impl PullRequestDetail {
         }
         let mut list = div().flex().flex_col().gap_1();
         let mut current_path: Option<&str> = None;
+        // Headings are keyed by their position: a path can head two groups
+        // when a later note on it was appended at the end.
+        let mut heading_index: usize = 0;
         for note in notes {
             if current_path != Some(note.path.as_str()) {
-                list = list.child(
-                    div()
-                        .pt_1p5()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme::muted())
-                        .truncate()
-                        .child(note.path.clone()),
-                );
+                list = list.child(div().pt_1p5().text_xs().child(FilePathLabel::new(
+                    ("note-path", heading_index),
+                    note.path.clone(),
+                )));
+                heading_index += 1;
                 current_path = Some(&note.path);
             }
             let id = note.id;

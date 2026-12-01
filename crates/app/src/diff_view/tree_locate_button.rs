@@ -101,8 +101,10 @@ impl RenderOnce for TreeLocateButton {
 
         // The clickable square around the glyph.
         let on_click = self.on_click;
+        let selector_id = self.id.clone();
         div()
             .id(self.id)
+            .debug_selector(move || selector_id.to_string())
             .flex_none()
             .size(px(BUTTON_SIZE))
             .flex()

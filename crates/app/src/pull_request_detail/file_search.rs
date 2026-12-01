@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use super::content_match::ContentMatch;
 use super::file_search_match::FileSearchMatch;
 use super::search_scope::SearchScope;
+use crate::file_path_parts::FilePathParts;
 
 /// Enough preceding characters to orient a match while keeping it visible in a narrow drawer.
 const SNIPPET_CONTEXT_CHARS: usize = 8;
@@ -26,7 +27,7 @@ impl FileSearch {
 /// Matches tokens as case-insensitive subsequences, favoring contiguous filename matches.
 pub(super) fn fuzzy_path(path: &str, query: &str) -> Option<FileSearchMatch> {
     let path = path.to_lowercase();
-    let filename = path.rsplit('/').next().unwrap_or(&path);
+    let filename = FilePathParts::of(&path).name();
     let mut score = 0;
     for token in query.split_whitespace().map(str::to_lowercase) {
         if !contains_subsequence(&path, &token) {

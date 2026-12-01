@@ -4,6 +4,7 @@ use super::file_tree_rendering::render_file_icon;
 use super::pull_request_detail::PullRequestDetail;
 use super::walkthrough_item_id::WalkthroughItemId;
 use crate::controls::{CheckState, Checkbox, NumberFlow, TextTooltip};
+use crate::file_path_parts::FilePathParts;
 use crate::theme;
 
 impl PullRequestDetail {
@@ -114,10 +115,10 @@ impl PullRequestDetail {
         match item.files.as_slice() {
             [file] => {
                 let loaded = &self.loaded_files()[*file];
-                let path = loaded.filename();
+                let parts = FilePathParts::of(loaded.filename());
                 (
-                    path.rsplit('/').next().unwrap_or_default().to_owned(),
-                    path.rsplit_once('/').map_or("", |parts| parts.0).to_owned(),
+                    parts.name().to_owned(),
+                    parts.parent().to_owned(),
                     render_file_icon(loaded.facets.icon, item.viewed == 1).into_any_element(),
                 )
             }
