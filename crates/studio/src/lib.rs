@@ -72,6 +72,13 @@
 //! - `wire_bucket_candidate.rs`: private MCP candidate decoding, recovery encoding and wire-size bounds.
 //! - `guided_review_run.rs`, `guided_review_answer.rs`, `guided_tool_audit.rs`: guided run inputs, sealed result, and bounded validation audit.
 //! - `guided_review_guide.rs`, `run_guided_review.rs`: repair instructions and MCP-compatible Claude lifecycle.
+//! - `claude_model.rs`: `ClaudeModel`, the model a reviewer picks (Haiku, Sonnet, Opus, Fable) and its CLI alias.
+//! - `prompt_filter/`: the prompt filter draft: matches with reasons over frozen candidate paths, typed rejections, sealed receipts.
+//! - `prompt_filter_candidate.rs`: `PromptFilterCandidate`, a candidate path and its numbered diff.
+//! - `prompt_filter_prompt.rs`, `prompt_filter_prompt_message.rs`: `prompt_filter_prompt` and `PromptFilterPrompt`, the filter's user message (the reviewer's instruction last, fenced) and its candidates.
+//! - `prompt_filter_guide.rs`: the filter's instructions: conservative matching, untrusted data, dividing the work among subagents.
+//! - `prompt_filter_mcp_handler.rs`: the filter's MCP tools over one synchronized draft.
+//! - `prompt_filter_run.rs`, `prompt_filter_answer.rs`, `run_prompt_filter.rs`: the filter run's inputs, sealed result, and its run in a diffs-only folder.
 //! - `run_claude.rs`: runs Claude Code headless, confined, and follows its event stream.
 //! - `text_tail.rs`: `tail`, the end of a tool's error output for an error message.
 //! - `output_lines.rs`: `OutputLines`, a child process's output as lines read on a thread, so waits notice a cancel.
@@ -129,6 +136,13 @@ mod output_lines;
 mod parse_studio;
 mod prepare_workspace;
 pub mod prompt_filter;
+mod prompt_filter_answer;
+mod prompt_filter_candidate;
+mod prompt_filter_guide;
+mod prompt_filter_mcp_handler;
+mod prompt_filter_prompt;
+mod prompt_filter_prompt_message;
+mod prompt_filter_run;
 mod reader_familiarity;
 mod rejected_widget;
 mod request_layer;
@@ -138,6 +152,7 @@ mod run_claude;
 mod run_guided_review;
 mod run_mcp_handler;
 mod run_mcp_review;
+mod run_prompt_filter;
 mod sequence_lane;
 mod sequence_message;
 mod shown_page;
@@ -207,6 +222,12 @@ pub use message_style::MessageStyle;
 pub use node_role::NodeRole;
 pub use parse_studio::parse_studio;
 pub use prepare_workspace::{DIFF_FILE, HEAD_FOLDER, prepare_workspace};
+pub use prompt_filter::PromptFilterMatch;
+pub use prompt_filter_answer::PromptFilterAnswer;
+pub use prompt_filter_candidate::PromptFilterCandidate;
+pub use prompt_filter_prompt::{MAX_FILTER_INSTRUCTION_CHARS, prompt_filter_prompt};
+pub use prompt_filter_prompt_message::PromptFilterPrompt;
+pub use prompt_filter_run::PromptFilterRun;
 pub use reader_familiarity::ReaderFamiliarity;
 pub use rejected_widget::RejectedWidget;
 pub use request_layer::RequestLayer;
@@ -214,6 +235,7 @@ pub use review_workspace::ReviewWorkspace;
 pub use run_brief_review::run_brief_review;
 pub use run_claude::{run_claude, run_smart_filter};
 pub use run_guided_review::run_guided_review;
+pub use run_prompt_filter::run_prompt_filter;
 pub use sequence_lane::SequenceLane;
 pub use sequence_message::SequenceMessage;
 pub use shown_page::ShownPage;

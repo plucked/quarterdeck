@@ -10,7 +10,6 @@ use qd_agent_mcp::McpServer;
 use serde_json::Value;
 
 use crate::claude_event::ClaudeEvent;
-use crate::mcp_model::McpModel;
 use crate::mcp_run_format::{MCP_COMPLETION_SCHEMA, McpRunFormat};
 use crate::new_process_folder::new_process_folder;
 use crate::run_mcp_handler::RunMcpHandler;
@@ -197,9 +196,7 @@ fn run_process(
         .env("QUARTERDECK_MCP_URL", server.endpoint())
         .env("QUARTERDECK_MCP_TOKEN", server.token())
         .env("ENABLE_TOOL_SEARCH", "false");
-    if format.model == McpModel::OpusHigh {
-        command.args(["--model", "opus", "--effort", "high"]);
-    }
+    command.args(format.model.arguments());
     // A private process group contains descendants that might retain redirected pipes.
     #[cfg(unix)]
     {

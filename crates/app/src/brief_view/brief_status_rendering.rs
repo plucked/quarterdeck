@@ -253,6 +253,10 @@ pub(super) fn progress_text(progress: Option<AgentProgress>) -> String {
                 )
             }
         }
+        Some(AgentProgress::Filtering {
+            matched,
+            total_files,
+        }) => format!("Filtering… {matched} of {total_files} files matched"),
         Some(AgentProgress::ReviewingGuide {
             covered_files,
             total_files,

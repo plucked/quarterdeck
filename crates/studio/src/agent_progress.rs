@@ -21,6 +21,8 @@ pub enum AgentProgress {
     },
     /// Brief page validation accepted an update or returned repair diagnostics.
     ReviewingBrief { pages: usize, issues: usize },
+    /// A prompt filter call was handled; this many of the candidate files match now.
+    Filtering { matched: usize, total_files: usize },
     /// The model is writing its structured answer; this many characters so far.
     Writing { characters: usize },
 }

@@ -365,6 +365,10 @@ fn progress_label(progress: Option<AgentProgress>) -> String {
                 )
             }
         }
+        Some(AgentProgress::Filtering {
+            matched,
+            total_files,
+        }) => format!("Filtering… {matched} of {total_files} files matched"),
         Some(AgentProgress::ReviewingGuide {
             buckets,
             covered_files,

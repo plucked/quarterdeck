@@ -46,8 +46,10 @@ mod tests {
     /// Every model has its own label and lowercase CLI alias, and Sonnet is the default.
     #[test]
     fn labels_and_aliases_are_distinct() {
-        let aliases: std::collections::HashSet<_> =
-            ClaudeModel::ALL.iter().map(|model| model.cli_alias()).collect();
+        let aliases: std::collections::HashSet<_> = ClaudeModel::ALL
+            .iter()
+            .map(|model| model.cli_alias())
+            .collect();
         assert_eq!(aliases.len(), ClaudeModel::ALL.len());
         for model in ClaudeModel::ALL {
             assert_eq!(model.cli_alias(), model.label().to_lowercase());
