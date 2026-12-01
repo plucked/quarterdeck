@@ -45,9 +45,23 @@ struct StackPullRequest {
     user: Option<Login>,
 }
 
+/// The repository a layer's branch lives in. The stacks API sends a slim
+/// `{id, name, url}` object without the owner; a full repository object
+/// would carry `full_name` too.
 #[derive(Deserialize)]
 struct BranchRepository {
-    full_name: String,
+    full_name: Option<String>,
+    /// The repository's API URL, `https://api.github.com/repos/{owner}/{name}`.
+    url: Option<String>,
+}
+
+impl BranchRepository {
+    /// `owner/name`: `full_name` when GitHub sends it, else read from the
+    /// API URL; `None` when neither names the repository.
+    fn into_full_name(self) -> Option<String> {
+        self.full_name
+            .or_else(|| Some(RepoRef::from_api_url(&self.url?)?.full_name()))
+    }
 }
 
 #[derive(Deserialize)]
@@ -83,7 +97,7 @@ impl StackResponse {
                     is_merged: layer.merged_at.is_some(),
                     html_url: layer.html_url,
                     head_ref: layer.head.name,
-                    head_repository: layer.head.repo.map(|repo| repo.full_name),
+                    head_repository: layer.head.repo.and_then(BranchRepository::into_full_name),
                     head_sha: layer.head.sha,
                     base_ref: layer.base.name,
                     base_sha: layer.base.sha,
@@ -125,5 +139,68 @@ mod tests {
         assert_eq!(stack.layers[1].base_ref, "one");
         assert!(stack.layers[1].is_merged && stack.layers[1].is_draft && !stack.layers[1].is_open);
         assert_eq!(stack.layers[1].author_login, "");
+        assert_eq!(stack.layers[0].head_repository, None);
+    }
+
+    /// The stacks API's slim branch repository (`id`, `name`, `url`, no
+    /// `full_name`) decodes, and the head repository is read from its URL.
+    #[test]
+    fn reads_head_repository_from_slim_repo_url() {
+        let json = r#"{
+            "id": 1, "number": 5, "base": {"ref": "main"}, "open": true,
+            "pull_requests": [
+                {"id": 21, "number": 3, "title": "Widgets", "state": "open", "draft": false,
+                 "merged_at": null, "html_url": "https://github.com/octo/widgets/pull/3",
+                 "head": {"ref": "feature-a", "sha": "h1",
+                          "repo": {"id": 9, "name": "widgets", "url": "https://api.github.com/repos/octo/widgets"}},
+                 "base": {"ref": "main", "sha": "b1",
+                          "repo": {"id": 9, "name": "widgets", "url": "https://api.github.com/repos/octo/widgets"}},
+                 "user": {"login": "octo"}}
+            ]
+        }"#;
+        let response: StackResponse = serde_json::from_str(json).unwrap();
+        let repo = RepoRef {
+            owner: "octo".into(),
+            name: "widgets".into(),
+        };
+        let stack = response.into_stack(&repo);
+        assert_eq!(
+            stack.layers[0].head_repository.as_deref(),
+            Some("octo/widgets")
+        );
+    }
+
+    /// A full repository object's `full_name` names the head repository, and a
+    /// repository naming neither `full_name` nor an API URL leaves it unknown.
+    #[test]
+    fn reads_head_repository_from_full_name_or_leaves_it_unknown() {
+        let json = r#"{
+            "id": 1, "number": 5, "base": {"ref": "main"}, "open": true,
+            "pull_requests": [
+                {"id": 21, "number": 3, "title": "Widgets", "state": "open",
+                 "merged_at": null, "html_url": "https://github.com/octo/widgets/pull/3",
+                 "head": {"ref": "feature-a", "sha": "h1",
+                          "repo": {"id": 9, "name": "widgets", "full_name": "octo/widgets",
+                                   "url": "https://api.github.com/repos/octo/widgets"}},
+                 "base": {"ref": "main", "sha": "b1", "repo": null},
+                 "user": {"login": "octo"}},
+                {"id": 22, "number": 4, "title": "Gadgets", "state": "open",
+                 "merged_at": null, "html_url": "https://github.com/octo/widgets/pull/4",
+                 "head": {"ref": "feature-b", "sha": "h2", "repo": {"id": 9, "name": "widgets"}},
+                 "base": {"ref": "feature-a", "sha": "h1", "repo": null},
+                 "user": {"login": "octo"}}
+            ]
+        }"#;
+        let response: StackResponse = serde_json::from_str(json).unwrap();
+        let repo = RepoRef {
+            owner: "octo".into(),
+            name: "widgets".into(),
+        };
+        let stack = response.into_stack(&repo);
+        assert_eq!(
+            stack.layers[0].head_repository.as_deref(),
+            Some("octo/widgets")
+        );
+        assert_eq!(stack.layers[1].head_repository, None);
     }
 }

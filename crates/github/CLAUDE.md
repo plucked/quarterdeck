@@ -23,7 +23,7 @@
 | `pull_request_revision` / `revision_check` | `PullRequestRevision` (head + base commit) and `RevisionCheck` (+ changed file, addition and deletion counts) from `GET /pulls/{n}` |
 | `stack_membership` | The stack number, position, size and base branch for a pull request. The batch lookup reads memberships alongside branches and viewer reviews. |
 | `pull_request_branches` / `viewer_review` / `pull_request_lookup_query` | `PullRequestBranches` (head and base refs and commit IDs, head repository and base repository’s default branch, on `PullRequest::branches`); `ViewerReview` (approved, changes requested, commented, dismissed; from `viewerLatestReview.state`, `PENDING` is none; on `PullRequest::viewer_review`); the GraphQL text looking up chosen pull requests' branches and viewer review in one repository (aliased `pullRequest(number:)` fields, 100 per request), used by `other_pull_requests` for the ones read anew |
-| `pull_request_stack` / `stack_layer` | `PullRequestStack` and its `StackLayer`s from `GET /repos/{o}/{r}/stacks/{n}` |
+| `pull_request_stack` / `stack_layer` | `PullRequestStack` and its `StackLayer`s from `GET /repos/{o}/{r}/stacks/{n}`; a layer's `head.repo` is a slim `{id, name, url}` (no owner, no `full_name`), so `head_repository` is read from `url` (or `full_name` when sent; `None` when neither) |
 | `unified_diff` | splits a `git diff` (`application/vnd.github.diff`) into `PullRequestFile`s (crate-private) |
 | `download_progress` | `DownloadProgress` (bytes received, `Content-Length`) |
 | `graphql_response` | GraphQL envelope (data or errors; errors come with status 200) (crate-private) |
