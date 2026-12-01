@@ -38,6 +38,7 @@
 //! - `window_mode.rs`: `WindowMode`, windowed, maximized or fullscreen.
 //! - `display_uuid.rs`: `DisplayUuid`, the display a window was on.
 //! - `review_layout_state.rs`: `ReviewLayoutState`, the review pane's layout and filter toggles.
+//! - `claude_model_sql_text.rs`: SQL text of `qd-studio`'s `ClaudeModel`, the prompt filter's model in the review layout.
 //! - `panel_visibility.rs`: `PanelVisibility`, shown or hidden.
 //! - `panel_widths.rs`: `PanelWidths`, the dragged widths of the sidebar and side panel.
 //! - `panel_widths_storage.rs`: reads and writes of the panel widths.
@@ -104,6 +105,7 @@ mod cache_usage_storage;
 mod cached_file_set;
 mod cached_stack;
 mod cached_statements;
+mod claude_model_sql_text;
 mod cleanup_counts;
 mod color_theme;
 mod comparison_storage;

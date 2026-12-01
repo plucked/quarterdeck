@@ -865,6 +865,9 @@ const SCHEMA_MIGRATIONS: &[&str] = &[
     // or closed and reads as open until it is fetched again.
     "ALTER TABLE pull_requests ADD COLUMN state TEXT NOT NULL
         DEFAULT 'open' CHECK (state IN ('open', 'closed', 'merged'));",
+    // The model the prompt filter runs with, kept like the other view choices; Sonnet to start.
+    "ALTER TABLE review_layout ADD COLUMN prompt_filter_model TEXT NOT NULL
+        DEFAULT 'sonnet' CHECK (prompt_filter_model IN ('haiku', 'sonnet', 'opus', 'fable'));",
 ];
 
 /// Applies every migration newer than the database's `user_version`, each in
@@ -1257,5 +1260,64 @@ mod tests {
                 .execute("UPDATE pull_requests SET state = 'draft'", [])
                 .is_err()
         );
+    }
+
+    /// Upgrading keeps the saved review layout and starts the prompt filter
+    /// on Sonnet; a picked model reads back, and the column refuses others.
+    #[test]
+    fn prompt_filter_model_migration_preserves_review_layout() {
+        // Set up the schema before the prompt filter model, with a saved layout, in a file.
+        let before = SCHEMA_MIGRATIONS
+            .iter()
+            .position(|sql| sql.contains("ADD COLUMN prompt_filter_model"))
+            .unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("layout.sqlite");
+        let mut connection = Connection::open(&path).unwrap();
+        for sql in &SCHEMA_MIGRATIONS[..before] {
+            connection.execute_batch(sql).unwrap();
+        }
+        connection
+            .pragma_update(None, "user_version", i64::try_from(before).unwrap())
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO review_layout (
+                    id, file_tree_visible, stack_review, hide_viewed,
+                    hide_code, hide_tests, hide_generated, hide_unchanged_moves,
+                    hide_deleted, comment_destination, files_mode
+                 ) VALUES (1, 0, 'combined', 1, 0, 1, 0, 0, 1, 'local', 'plan')",
+                [],
+            )
+            .unwrap();
+
+        // Apply the upgrade: the new column starts at Sonnet and takes only known models.
+        apply_schema_migrations(&mut connection).unwrap();
+        let model: String = connection
+            .query_row("SELECT prompt_filter_model FROM review_layout", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(model, "sonnet");
+        assert!(
+            connection
+                .execute("UPDATE review_layout SET prompt_filter_model = 'gpt'", [])
+                .is_err()
+        );
+        drop(connection);
+
+        // Expect the old row to read as before, with Sonnet, and a pick to round-trip.
+        let store = crate::UiStateStore::open(&path).unwrap();
+        let layout = store.review_layout().unwrap().unwrap();
+        assert_eq!(layout.prompt_filter_model, qd_studio::ClaudeModel::Sonnet);
+        assert_eq!(layout.stack_review, crate::StackReviewMode::Combined);
+        assert_eq!(layout.files_mode, crate::FilesMode::Plan);
+        assert!(layout.hide_viewed);
+        let picked = crate::ReviewLayoutState {
+            prompt_filter_model: qd_studio::ClaudeModel::Haiku,
+            ..layout
+        };
+        store.put_review_layout(&picked).unwrap();
+        assert_eq!(store.review_layout().unwrap(), Some(picked));
     }
 }
