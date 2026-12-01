@@ -9,8 +9,7 @@ use std::time::{Duration, Instant};
 
 use qd_studio::{
     AgentProgress, AgentRunError, CandidateDiff, ClaudeModel, PromptFilterAnswer,
-    PromptFilterCandidate,
-    PromptFilterMatch, PromptFilterRun, run_prompt_filter,
+    PromptFilterCandidate, PromptFilterMatch, PromptFilterRun, run_prompt_filter,
 };
 
 /// A filter repairs a rejected mark through the real endpoint, reads its

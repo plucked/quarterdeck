@@ -401,7 +401,10 @@ mod tests {
             prompt.contains("- src/a.rs\\n## Diffs (modified, from old\\r.rs, +1 −1)"),
             "{prompt}"
         );
-        assert!(prompt.contains("### src/a.rs\\n## Diffs\n\n```"), "{prompt}");
+        assert!(
+            prompt.contains("### src/a.rs\\n## Diffs\n\n```"),
+            "{prompt}"
+        );
         assert!(!prompt.contains("\n## Diffs ("), "{prompt}");
     }
 

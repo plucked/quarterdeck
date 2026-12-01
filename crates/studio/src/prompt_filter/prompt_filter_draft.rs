@@ -14,8 +14,8 @@ const MAX_RETURNED_ISSUES: usize = 64;
 /// Unicode's bidirectional controls (embeddings, overrides, isolates and
 /// marks), which can make a shown reason read other than its text.
 const BIDI_CONTROLS: [char; 12] = [
-    '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}',
-    '\u{2068}', '\u{2069}', '\u{200E}', '\u{200F}', '\u{061C}',
+    '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}', '\u{2068}',
+    '\u{2069}', '\u{200E}', '\u{200F}', '\u{061C}',
 ];
 /// The most matches one page returns.
 const MAX_MATCH_PAGE_ENTRIES: usize = 256;

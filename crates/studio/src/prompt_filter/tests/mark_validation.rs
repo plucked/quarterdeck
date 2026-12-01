@@ -106,7 +106,10 @@ fn reasons_lose_control_and_bidi_characters() {
         "Only\nrenames\u{1b}[31m \u{202E}a local\u{2066}.\u{200F}",
     )]);
     assert_eq!(accepted.status, FilterStatus::Accepted);
-    assert_eq!(draft.matches(0, 10).matches[0].reason, "Only renames[31m a local.");
+    assert_eq!(
+        draft.matches(0, 10).matches[0].reason,
+        "Only renames[31m a local."
+    );
 
     // Nothing but controls is empty.
     let rejected = draft.mark(&[entry("b.rs", "\u{202E}\u{0007}\u{200E} \u{061C}")]);
