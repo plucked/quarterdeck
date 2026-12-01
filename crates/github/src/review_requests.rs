@@ -1,34 +1,45 @@
+use std::time::Duration;
+
 use crate::github_client::graphql_error;
 use crate::review_queries::{
     ADD_REPLY_MUTATION, ADD_REVIEW_MUTATION, ADD_THREAD_MUTATION, AddReviewData,
-    DELETE_COMMENT_MUTATION, DELETE_REVIEW_MUTATION, IgnoredData, RESOLVE_THREAD_MUTATION,
-    REVIEW_STATE_QUERY, ReviewStateData, SUBMIT_REVIEW_MUTATION, UNRESOLVE_THREAD_MUTATION,
-    UPDATE_COMMENT_MUTATION,
+    DELETE_COMMENT_MUTATION, DELETE_REVIEW_MUTATION, IgnoredData, PENDING_REVIEW_QUERY,
+    PendingReviewData, RESOLVE_THREAD_MUTATION, REVIEW_STATE_QUERY, ReviewStateData,
+    SUBMIT_REVIEW_MUTATION, UNRESOLVE_THREAD_MUTATION, UPDATE_COMMENT_MUTATION,
 };
 use crate::{
-    GitHubClient, GitHubError, NewReviewThread, PullRequestReviewState, RepoRef, ReviewSubmission,
-    SubmittedPart,
+    GitHubClient, GitHubError, NewReviewThread, PullRequestReviewState, RepoRef, ReviewEvent,
+    ReviewSubmission, SubmittedPart,
 };
+
+/// How long one request the reader waits on may take before it is given up,
+/// so a hung connection cannot hold them for good: each request of the
+/// conversations read (`review_state`, every page) and of a single comment
+/// (the comment or reply, and the pending-review read before a reply).
+const INTERACTIVE_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl GitHubClient {
     /// The review state of a pull request: its conversations, the viewer
-    /// and the viewer's pending review. Additional pages are read for long conversations and large reviews.
+    /// and the viewer's pending review. Additional pages are read for long
+    /// conversations and large reviews; each request is given up after 30 s.
     pub fn review_state(
         &self,
         repo: &RepoRef,
         number: u64,
     ) -> Result<PullRequestReviewState, GitHubError> {
         collect_review_pages(|cursor| {
-            let mut data: ReviewStateData = self.graphql(
+            let mut data: ReviewStateData = self.graphql_within(
                 REVIEW_STATE_QUERY,
                 &serde_json::json!({
                     "owner":repo.owner, "name":repo.name, "number":number,"cursor":cursor
                 }),
+                INTERACTIVE_REQUEST_TIMEOUT,
             )?;
             let next = data.complete_comments(|thread, after| {
-                self.graphql(
+                self.graphql_within(
                     crate::review_queries::THREAD_COMMENTS_QUERY,
                     &serde_json::json!({"thread":thread,"cursor":after}),
+                    INTERACTIVE_REQUEST_TIMEOUT,
                 )
             })?;
             Ok((data.into_state().map_err(graphql_error)?, next))
@@ -74,11 +85,7 @@ impl GitHubClient {
         for (index, reply) in submission.replies.iter().enumerate() {
             let _: IgnoredData = self.graphql(
                 ADD_REPLY_MUTATION,
-                &serde_json::json!({
-                    "reviewId": review_id,
-                    "threadId": reply.thread_id,
-                    "body": reply.body,
-                }),
+                &reply_variables(Some(&review_id), &reply.thread_id, &reply.body),
             )?;
             on_submitted(SubmittedPart::Reply(index));
         }
@@ -87,6 +94,51 @@ impl GitHubClient {
             &serde_json::json!({ "reviewId": review_id, "event": event, "body": submission.body }),
         )?;
         Ok(())
+    }
+
+    /// Posts one new conversation on its own, as GitHub's "Add single
+    /// comment" does: one request creating and submitting a review of event
+    /// `COMMENT` with an empty body that holds only `thread`, pinned to
+    /// `head_sha`, the displayed head. Nothing else of the viewer's goes with
+    /// it. GitHub refuses it while the viewer has a pending review. An
+    /// answer without GraphQL errors means GitHub took it. Given up after
+    /// 30 s; then GitHub may or may not have taken it.
+    pub fn add_single_comment(
+        &self,
+        pull_request_node_id: &str,
+        head_sha: &str,
+        thread: &NewReviewThread,
+    ) -> Result<(), GitHubError> {
+        let variables = single_comment_variables(pull_request_node_id, head_sha, thread);
+        let _: IgnoredData =
+            self.graphql_within(ADD_REVIEW_MUTATION, &variables, INTERACTIVE_REQUEST_TIMEOUT)?;
+        Ok(())
+    }
+
+    /// Posts one reply to conversation `thread_id` at once, outside any
+    /// review (the reply request without a review id). While the viewer has
+    /// a pending review on GitHub, GitHub adds the reply to that review
+    /// instead, where only the viewer sees it until the review is submitted,
+    /// so callers ask [`Self::has_pending_review`] first. Given up after 30 s;
+    /// then GitHub may or may not have taken it.
+    pub fn add_single_reply(&self, thread_id: &str, body: &str) -> Result<(), GitHubError> {
+        let _: IgnoredData = self.graphql_within(
+            ADD_REPLY_MUTATION,
+            &reply_variables(None, thread_id, body),
+            INTERACTIVE_REQUEST_TIMEOUT,
+        )?;
+        Ok(())
+    }
+
+    /// Whether the viewer has a pending review on pull request
+    /// `pull_request_node_id` now: one GraphQL request, given up after 30 s.
+    pub fn has_pending_review(&self, pull_request_node_id: &str) -> Result<bool, GitHubError> {
+        let data: PendingReviewData = self.graphql_within(
+            PENDING_REVIEW_QUERY,
+            &serde_json::json!({ "pullRequestId": pull_request_node_id }),
+            INTERACTIVE_REQUEST_TIMEOUT,
+        )?;
+        data.has_pending_review().map_err(graphql_error)
     }
 
     /// Adds the submission's threads to pending review `review_id`, one by one.
@@ -99,15 +151,7 @@ impl GitHubClient {
         for (index, thread) in submission.threads.iter().enumerate() {
             let _: IgnoredData = self.graphql(
                 ADD_THREAD_MUTATION,
-                &serde_json::json!({
-                    "reviewId": review_id,
-                    "path": thread.path,
-                    "body": thread.body,
-                    "line": thread.line,
-                    "side": thread.side.as_github(),
-                    "startLine": thread.start_line,
-                    "startSide": thread.start_line.map(|_| thread.side.as_github()),
-                }),
+                &pending_thread_variables(review_id, thread),
             )?;
             on_submitted(SubmittedPart::Thread(index));
         }
@@ -173,6 +217,41 @@ fn new_review_variables(
     variables
 }
 
+/// The variables of a review holding only `thread`, submitted at once as a
+/// comment with an empty body: GitHub's single comment.
+fn single_comment_variables(
+    pull_request_node_id: &str,
+    head_sha: &str,
+    thread: &NewReviewThread,
+) -> serde_json::Value {
+    let submission = ReviewSubmission {
+        head_sha: head_sha.to_owned(),
+        event: ReviewEvent::Comment,
+        body: String::new(),
+        threads: vec![thread.clone()],
+        replies: vec![],
+    };
+    new_review_variables(pull_request_node_id, &submission, true)
+}
+
+/// The variables of a reply to `thread_id`: inside pending review
+/// `review_id`, or, without one, left out so the reply is posted on its own.
+fn reply_variables(review_id: Option<&str>, thread_id: &str, body: &str) -> serde_json::Value {
+    let mut variables = serde_json::json!({ "threadId": thread_id, "body": body });
+    if let Some(review_id) = review_id {
+        variables["reviewId"] = review_id.into();
+    }
+    variables
+}
+
+/// The variables of a new thread added to pending review `review_id`: the
+/// thread's fields as in a `DraftPullRequestReviewThread`, plus the review.
+fn pending_thread_variables(review_id: &str, thread: &NewReviewThread) -> serde_json::Value {
+    let mut variables = draft_thread(thread);
+    variables["reviewId"] = review_id.into();
+    variables
+}
+
 /// A new thread as GraphQL's `DraftPullRequestReviewThread`.
 fn draft_thread(thread: &NewReviewThread) -> serde_json::Value {
     serde_json::json!({
@@ -204,7 +283,8 @@ fn collect_review_pages(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ReviewEvent;
+    use crate::LineSide;
+
     fn state() -> PullRequestReviewState {
         PullRequestReviewState {
             pull_request_node_id: "PR".into(),
@@ -241,6 +321,87 @@ mod tests {
                 .unwrap_err();
             assert!(error.to_string().contains("another revision"));
         }
+    }
+
+    /// A single comment is one review of event COMMENT with an empty body,
+    /// pinned to the displayed head, holding exactly its thread (a range
+    /// keeps its start line on the same side).
+    #[test]
+    fn single_comment_is_a_comment_review_of_exactly_its_thread() {
+        let thread = NewReviewThread {
+            path: "src/widgets/gadget.rs".into(),
+            side: LineSide::New,
+            line: 12,
+            start_line: Some(10),
+            body: "```suggestion\nlet size = 2;\n```".into(),
+        };
+        let variables = single_comment_variables("PR_node", "shown", &thread);
+        assert_eq!(variables["pullRequestId"], "PR_node");
+        assert_eq!(variables["commit"], "shown");
+        assert_eq!(variables["event"], "COMMENT");
+        assert_eq!(variables["body"], "");
+        assert_eq!(
+            variables["threads"],
+            serde_json::json!([{
+                "path": "src/widgets/gadget.rs",
+                "body": "```suggestion\nlet size = 2;\n```",
+                "line": 12,
+                "side": "RIGHT",
+                "startLine": 10,
+                "startSide": "RIGHT",
+            }])
+        );
+        for name in ["commitOID: $commit", "event: $event", "threads: $threads"] {
+            assert!(ADD_REVIEW_MUTATION.contains(name), "{name}");
+        }
+    }
+
+    /// A single comment sends a thread exactly as a draft goes at
+    /// submission: the same fields as in a new review's threads and as one
+    /// added to a pending review, and the same commit as a new review.
+    #[test]
+    fn single_comment_matches_a_draft_at_submission() {
+        let thread = NewReviewThread {
+            path: "src/widgets/gadget.rs".into(),
+            side: LineSide::Old,
+            line: 8,
+            start_line: Some(6),
+            body: "Why not keep this?".into(),
+        };
+        let single = single_comment_variables("PR_node", "shown", &thread);
+        let submission = ReviewSubmission {
+            head_sha: "shown".into(),
+            event: ReviewEvent::Approve,
+            body: "Looks good".into(),
+            threads: vec![thread.clone()],
+            replies: vec![],
+        };
+        for immediate in [true, false] {
+            let submitted = new_review_variables("PR_node", &submission, immediate);
+            assert_eq!(single["threads"], submitted["threads"]);
+            assert_eq!(single["commit"], submitted["commit"]);
+            assert_eq!(single["pullRequestId"], submitted["pullRequestId"]);
+        }
+        let pending = pending_thread_variables("R_1", &thread);
+        for field in ["path", "body", "line", "side", "startLine", "startSide"] {
+            assert_eq!(single["threads"][0][field], pending[field], "{field}");
+        }
+        assert_eq!(pending["reviewId"], "R_1");
+    }
+
+    /// A single reply leaves the review id out, which the reply mutation
+    /// declares optional; a reply in a submission names its pending review.
+    #[test]
+    fn single_reply_names_no_review_and_submitted_replies_do() {
+        let single = reply_variables(None, "T_1", "Agreed.");
+        assert_eq!(
+            single,
+            serde_json::json!({ "threadId": "T_1", "body": "Agreed." })
+        );
+        assert!(ADD_REPLY_MUTATION.contains("$reviewId: ID,"));
+        let in_review = reply_variables(Some("R_1"), "T_1", "Agreed.");
+        assert_eq!(in_review["reviewId"], "R_1");
+        assert_eq!(in_review["threadId"], "T_1");
     }
 
     #[test]

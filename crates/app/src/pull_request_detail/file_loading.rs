@@ -176,6 +176,8 @@ impl PullRequestDetail {
         );
         self.viewed_scope = Some(fetched.scope);
         self.review.comments.notes = fetched.notes;
+        // Single comments kept as drafts while this scope loaded show now.
+        self.merge_held_drafts();
         self.review.comments.summary = fetched.summary.unwrap_or_default();
         self.review.comments.head_sha.clone_from(&fetched.head_sha);
         self.review.comments.base_sha.clone_from(&fetched.base_sha);

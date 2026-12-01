@@ -4,9 +4,12 @@ use qd_github::{ReviewThread, ThreadComment};
 
 use super::comment_card::CommentCard;
 use super::comment_editor::{CommentEditor, EditorTarget};
+use super::comment_now::CommentNow;
 use super::lines_label::lines_label;
+use super::post_report::PostReport;
 use super::pull_request_detail::PullRequestDetail;
 use super::review_comments::note_key;
+use super::single_comment_kind::SingleCommentKind;
 use super::thread_link::thread_link;
 use super::thread_resolution::ThreadResolution;
 use crate::avatar_images::Avatar;
@@ -26,6 +29,9 @@ const LINK_ICON: &str = "icons/format-link.svg";
 const COPY_LINK_TOOLTIP: &str = "Copy link to this conversation";
 /// The copy-link button's icon for a moment after a click.
 const COPIED_ICON: &str = "icons/check.svg";
+/// The narrowest an editor's hint gets beside its buttons (narrower, the
+/// buttons go below it); alone on its line it takes the line, however narrow.
+const EDITOR_HINT_WIDTH: f32 = 200.;
 
 /// What the first comment's header shows for its whole conversation: the
 /// conversation's badges, beside the comment's, and its buttons, around the
@@ -38,6 +44,12 @@ struct ThreadHeaderParts {
     link: Option<IconButton>,
     /// Resolve or Reopen, last among the actions.
     resolution: Option<Button>,
+}
+
+/// The line before an editor's buttons, in its color.
+struct EditorHint {
+    text: SharedString,
+    color: gpui::Rgba,
 }
 
 impl PullRequestDetail {
@@ -119,6 +131,7 @@ impl PullRequestDetail {
             )
             .child(self.render_composer_destination(cx));
         let composer = div()
+            .debug_selector(|| "comment-composer".into())
             .flex()
             .flex_col()
             .min_w_0()
@@ -551,7 +564,14 @@ impl PullRequestDetail {
         }
     }
 
-    /// Cancel and save under an open editor.
+    /// The buttons under an open editor: Cancel, Comment now / Reply now
+    /// when the editor offers it, and save; before them a line saying what
+    /// the GitHub actions do, why posting right away waits, or why it failed
+    /// (in the danger color). The buttons are one item of the row, so they
+    /// move below the hint together instead of leaving it squeezed beside
+    /// some of them, and wrap among themselves only when a line cannot hold
+    /// them; both rows space their items with gaps and no auto margin, so
+    /// the gaps hold on every line.
     fn render_editor_buttons(
         &self,
         id: impl Into<gpui::ElementId>,
@@ -561,27 +581,26 @@ impl PullRequestDetail {
         let id: gpui::ElementId = id.into();
         let editor = self.review().editor.as_ref();
         let is_empty = editor.is_none_or(|editor| editor.text.read(cx).text().trim().is_empty());
-        let is_review_draft = editor.is_some_and(|editor| match editor.target {
-            EditorTarget::NewComment { .. } => self.active_destination() == NoteDestination::GitHub,
-            EditorTarget::Reply { .. } => true,
-            _ => false,
+        let now = self.comment_now(cx);
+        let kind = editor.and_then(|editor| SingleCommentKind::of(&editor.target));
+        let hint = editor.and_then(|editor| self.editor_hint(editor, now, kind));
+
+        // Posting right away, between Cancel and save, while offered.
+        let now_button = kind.filter(|_| now.is_offered()).map(|kind| {
+            Button::new(
+                gpui::ElementId::NamedChild(Box::new(id.clone()), "now".into()),
+                now_button_label(now, kind),
+            )
+            .disabled(now != CommentNow::Ready)
+            .on_click(cx.listener(|detail, _, window, cx| detail.post_comment_now(window, cx)))
         });
-        div()
+        let hint_selector = id.clone();
+        let buttons = div()
             .flex()
             .flex_wrap()
             .items_center()
             .justify_end()
             .gap_2()
-            .when(is_review_draft, |row| {
-                row.child(
-                    div()
-                        .flex_1()
-                        .min_w(gpui::px(96.))
-                        .text_xs()
-                        .text_color(theme::muted())
-                        .child("Posts when you submit your review."),
-                )
-            })
             .child(
                 Button::new(
                     gpui::ElementId::NamedChild(Box::new(id.clone()), "cancel".into()),
@@ -590,15 +609,88 @@ impl PullRequestDetail {
                 .ghost()
                 .on_click(cx.listener(|detail, _, window, cx| detail.close_editor(window, cx))),
             )
+            .children(now_button)
             .child(
                 Button::new(
                     gpui::ElementId::NamedChild(Box::new(id), "save".into()),
                     format!("{save_label}  ⌘↩"),
                 )
                 .primary()
-                .disabled(is_empty)
+                .disabled(is_empty || now == CommentNow::Posting)
                 .on_click(cx.listener(|detail, _, window, cx| detail.save_editor(window, cx))),
+            );
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .children(hint.map(|hint| {
+                div()
+                    .debug_selector(move || format!("{hint_selector}-hint"))
+                    .flex_grow()
+                    .flex_shrink()
+                    .flex_basis(gpui::px(EDITOR_HINT_WIDTH))
+                    .min_w_0()
+                    .text_xs()
+                    .text_color(hint.color)
+                    .child(hint.text)
+            }))
+            .child(buttons)
+    }
+
+    /// The line before `editor`'s buttons: what became of Comment now
+    /// (`PostReport`: why it failed and that it may have been posted, in the
+    /// danger color, or that it was posted); else,
+    /// while it is offered (`now`, for `kind`), what the two actions do or
+    /// why posting right away waits; else, for a GitHub draft, when it posts.
+    fn editor_hint(
+        &self,
+        editor: &CommentEditor,
+        now: CommentNow,
+        kind: Option<SingleCommentKind>,
+    ) -> Option<EditorHint> {
+        if let Some(kind) = kind
+            && let Some(report) = PostReport::of(
+                editor.post_outcome.as_ref(),
+                editor.may_have_been_posted,
+                now,
+                kind,
             )
+        {
+            let color = if report.is_alarming {
+                theme::danger()
+            } else {
+                theme::muted()
+            };
+            return Some(EditorHint {
+                text: report.text.into(),
+                color,
+            });
+        }
+        let is_review_draft = match editor.target {
+            EditorTarget::NewComment { .. } => self.active_destination() == NoteDestination::GitHub,
+            EditorTarget::Reply { .. } => true,
+            EditorTarget::EditNote(_) | EditorTarget::EditGitHubComment { .. } => false,
+        };
+        let text = kind
+            .and_then(|kind| now.hint(kind))
+            .or_else(|| is_review_draft.then_some("Posts when you submit your review."))?;
+        Some(EditorHint {
+            text: text.into(),
+            color: theme::muted(),
+        })
+    }
+}
+
+/// The Comment now / Reply now button's label: what it does and its keys,
+/// or that it is posting.
+fn now_button_label(now: CommentNow, kind: SingleCommentKind) -> SharedString {
+    match now {
+        CommentNow::Posting => "Posting…".into(),
+        CommentNow::Absent | CommentNow::Ready | CommentNow::Blocked(_) => {
+            format!("{}  ⇧⌘↩", kind.now_label()).into()
+        }
     }
 }
 

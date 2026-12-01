@@ -63,7 +63,9 @@ impl PullRequestDetail {
         let on_input =
             cx.subscribe_in(&input, window, |detail, _, event, window, cx| match event {
                 TextAreaEvent::Changed => detail.search_diff_for_query(cx),
-                TextAreaEvent::LayoutChanged | TextAreaEvent::FormattingChanged => {}
+                TextAreaEvent::LayoutChanged
+                | TextAreaEvent::FormattingChanged
+                | TextAreaEvent::SubmitNow => {}
                 TextAreaEvent::Submit => detail.move_diff_match(FileDirection::Next, window, cx),
                 TextAreaEvent::Cancel => detail.close_diff_find(window, cx),
             });

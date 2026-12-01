@@ -16,7 +16,7 @@ impl GitHubClient {
     /// split them into chunks) and is refused with
     /// [`GitHubError::TooManyViewedChanges`] before any request. GitHub
     /// reporting an error for any of the mutations fails the whole call
-    /// with [`GitHubError::Api`], although it may have applied the others.
+    /// with [`GitHubError::GraphQl`], although it may have applied the others.
     pub fn set_files_viewed(
         &self,
         pull_request_node_id: &str,

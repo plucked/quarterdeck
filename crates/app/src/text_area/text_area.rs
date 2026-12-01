@@ -13,8 +13,8 @@ use super::text_area_actions::{
     Backspace, Cancel, Cut, Delete, DeleteToLineStart, DeleteWordLeft, Down, Left, LineEnd,
     LineStart, Newline, Paste, Right, SelectAll, SelectDown, SelectLeft, SelectRight,
     SelectToLineEnd, SelectToLineStart, SelectUp, SelectWordLeft, SelectWordRight,
-    ShowCharacterPalette, SoftBreak, Submit, TEXT_AREA_CONTEXT, TextEnd, TextStart, Up, WordLeft,
-    WordRight,
+    ShowCharacterPalette, SoftBreak, Submit, SubmitNow, TEXT_AREA_CONTEXT, TextEnd, TextStart, Up,
+    WordLeft, WordRight,
 };
 use super::text_area_actions::{RedoCommentEdit, UndoCommentEdit};
 use super::text_area_element::TextAreaElement;
@@ -138,6 +138,12 @@ impl TextArea {
 
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Whether a Markdown editor shows its rendered preview instead of the text.
+    #[cfg(test)]
+    pub fn is_previewing(&self) -> bool {
+        self.markdown.preview.is_some()
     }
 
     pub(super) fn placeholder(&self) -> &SharedString {
@@ -657,6 +663,7 @@ impl Render for TextArea {
             .on_action(cx.listener(Self::on_copy))
             .on_action(cx.listener(Self::on_cut))
             .on_action(cx.listener(|_, _: &Submit, _, cx| cx.emit(TextAreaEvent::Submit)))
+            .on_action(cx.listener(|_, _: &SubmitNow, _, cx| cx.emit(TextAreaEvent::SubmitNow)))
             .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(TextAreaEvent::Cancel)))
             .on_action(|_: &ShowCharacterPalette, window, _| window.show_character_palette())
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))

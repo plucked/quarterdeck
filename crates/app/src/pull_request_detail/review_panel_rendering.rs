@@ -82,14 +82,11 @@ impl PullRequestDetail {
         let can_submit = comments.can_submit();
         let verdict = self.render_verdict_switch(state, cx);
         let count = drafts.len();
-        // While a submission runs the button says so and takes no clicks.
+        // While a submission runs the button says so and takes no clicks; nor
+        // while a single comment is on its way, which a submission could meet.
         let is_submitting = self.review().submission.is_some();
-        let submit_label = match (&self.review().submission, count) {
-            (Some(_), _) => "Submitting…".to_owned(),
-            (None, 0) => "Submit review".to_owned(),
-            (None, 1) => "Submit review (1 comment)".to_owned(),
-            (None, _) => format!("Submit review ({count} comments)"),
-        };
+        let is_posting_single = self.review().single_post.is_some();
+        let submit_label = submit_button_label(is_submitting, is_posting_single, count);
         div()
             .flex()
             .flex_col()
@@ -117,7 +114,7 @@ impl PullRequestDetail {
                 div().flex().justify_end().child(
                     Button::new("submit-review", submit_label)
                         .primary()
-                        .disabled(!can_submit || is_submitting)
+                        .disabled(!can_submit || is_submitting || is_posting_single)
                         .on_click(cx.listener(|detail, _, _, cx| detail.submit_review(cx))),
                 ),
             )
@@ -307,4 +304,41 @@ fn muted_line(text: &'static str) -> AnyElement {
         .text_color(theme::subtle())
         .child(text)
         .into_any_element()
+}
+
+/// The Submit review button's label: what a click submits, or why it takes
+/// no clicks now: the review is being submitted, or a single comment (of any
+/// pull request; its post outlives switching) is still on its way.
+fn submit_button_label(is_submitting: bool, is_posting_single: bool, count: usize) -> String {
+    match (is_submitting, is_posting_single, count) {
+        (true, _, _) => "Submitting…".to_owned(),
+        (false, true, _) => "Waiting for a comment to post…".to_owned(),
+        (false, false, 0) => "Submit review".to_owned(),
+        (false, false, 1) => "Submit review (1 comment)".to_owned(),
+        (false, false, _) => format!("Submit review ({count} comments)"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The label says what a click submits, or why the button waits.
+    #[test]
+    fn submit_label_says_what_or_why_not() {
+        assert_eq!(submit_button_label(false, false, 0), "Submit review");
+        assert_eq!(
+            submit_button_label(false, false, 1),
+            "Submit review (1 comment)"
+        );
+        assert_eq!(
+            submit_button_label(false, false, 3),
+            "Submit review (3 comments)"
+        );
+        assert_eq!(
+            submit_button_label(false, true, 3),
+            "Waiting for a comment to post…"
+        );
+        assert_eq!(submit_button_label(true, true, 3), "Submitting…");
+    }
 }

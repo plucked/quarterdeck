@@ -7,7 +7,10 @@ use super::comment_range::CommentRange;
 use super::composer_opening::ComposerOpening;
 use super::detail_row::DetailRow;
 use super::diff_line_ref::DiffLineRef;
+use super::operation_status::OperationStatus;
 use super::pull_request_detail::PullRequestDetail;
+use super::single_comment_kind::SingleCommentKind;
+use super::single_post_activity::SinglePostActivity;
 use crate::display_text::unix_now;
 use crate::text_area::{TextArea, TextAreaEvent};
 use crate::ui_state::{ReviewChange, UiStateRecorder};
@@ -114,9 +117,15 @@ impl PullRequestDetail {
             window,
             |detail, _, event: &TextAreaEvent, window, cx| match event {
                 TextAreaEvent::Submit => detail.save_editor(window, cx),
+                TextAreaEvent::SubmitNow => detail.post_comment_now(window, cx),
                 TextAreaEvent::Cancel => detail.close_editor(window, cx),
                 TextAreaEvent::FormattingChanged => cx.notify(),
-                TextAreaEvent::Changed | TextAreaEvent::LayoutChanged => {
+                TextAreaEvent::Changed => {
+                    detail.clear_post_outcome();
+                    detail.remeasure_editor_row();
+                    cx.notify();
+                }
+                TextAreaEvent::LayoutChanged => {
                     detail.remeasure_editor_row();
                     cx.notify();
                 }
@@ -132,10 +141,14 @@ impl PullRequestDetail {
             .and_then(|editor| self.editor_file(&editor.target));
         let opened_file = self.editor_file(&target);
         let suggestion_source = target.suggestion_source(self.loaded_files());
+        let opened_on = self.shown_revision();
         self.review_mut().editor = Some(CommentEditor {
             target,
             text: area,
             suggestion_source,
+            opened_on,
+            post_outcome: None,
+            may_have_been_posted: false,
             _subscription: subscription,
         });
         self.refresh_comment_files(&[closed_file, opened_file]);
@@ -309,8 +322,13 @@ impl PullRequestDetail {
     }
 
     /// Saves what the editor holds: a new note or draft, an edited one, or
-    /// an edit of a GitHub comment (sent at once). An empty text saves nothing.
+    /// an edit of a GitHub comment (sent at once). An empty text saves
+    /// nothing, and neither does an editor whose text is being posted right
+    /// away (Comment now), which would otherwise post it twice.
     pub(super) fn save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.single_post_activity() == SinglePostActivity::ThisEditor {
+            return;
+        }
         let Some(editor) = self
             .review_mut()
             .editor
@@ -322,6 +340,12 @@ impl PullRequestDetail {
         let body = editor.text.read(cx).text().trim().to_owned();
         let file = self.editor_file(&editor.target);
         let now = unix_now();
+        // A GitHub draft of an editor whose Comment now may have been posted
+        // keeps that warning, since submitting it could post it twice.
+        let unclear_post = SingleCommentKind::of(&editor.target).filter(|_| {
+            editor.may_have_been_posted
+                && self.editor_destination(&editor.target) == NoteDestination::GitHub
+        });
         match editor.target {
             EditorTarget::NewComment {
                 path,
@@ -369,6 +393,15 @@ impl PullRequestDetail {
                     client.update_review_comment(&comment_id, &body)
                 });
             }
+        }
+        if let Some(kind) = unclear_post {
+            self.review_mut().status = OperationStatus::Failed(
+                format!(
+                    "Kept as a draft. Your earlier {} may have been posted: check the conversation before submitting.",
+                    kind.now_label()
+                )
+                .into(),
+            );
         }
         self.refresh_comment_files(&[file]);
         self.resume_deferred_reload(cx);

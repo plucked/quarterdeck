@@ -7,7 +7,7 @@ use gpui::{
 use qd_markdown::MarkdownDocument;
 
 use super::markdown_format::MarkdownFormat;
-use super::text_area_actions::{Bold, Cancel, InsertLink, Italic, Submit};
+use super::text_area_actions::{Bold, Cancel, InsertLink, Italic, Submit, SubmitNow};
 use super::{TextArea, TextAreaEvent};
 use crate::controls::TextTooltip;
 use crate::count_as_f32::count_as_f32;
@@ -285,15 +285,19 @@ impl MarkdownEditor {
             .child(probe)
     }
 
-    /// Read-only Markdown keeps the composer's Save and Cancel shortcuts available.
+    /// Read-only Markdown keeps the composer's Save, post-now and Cancel shortcuts available.
     fn preview(&self, document: Arc<MarkdownDocument>, cx: &App) -> impl IntoElement {
         let submit = self.area.clone();
+        let submit_now = self.area.clone();
         let cancel = self.area.clone();
         div()
             .key_context("TextArea")
             .track_focus(&self.area.focus_handle(cx))
             .on_action(move |_: &Submit, _, cx| {
                 submit.update(cx, |_, cx| cx.emit(TextAreaEvent::Submit));
+            })
+            .on_action(move |_: &SubmitNow, _, cx| {
+                submit_now.update(cx, |_, cx| cx.emit(TextAreaEvent::SubmitNow));
             })
             .on_action(move |_: &Cancel, _, cx| {
                 cancel.update(cx, |_, cx| cx.emit(TextAreaEvent::Cancel));

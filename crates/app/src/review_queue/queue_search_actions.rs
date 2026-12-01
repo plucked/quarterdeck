@@ -49,7 +49,9 @@ impl ReviewQueue {
                 }
             }
             TextAreaEvent::Submit => self.open_first_result(window, cx),
-            TextAreaEvent::LayoutChanged | TextAreaEvent::FormattingChanged => {}
+            TextAreaEvent::LayoutChanged
+            | TextAreaEvent::FormattingChanged
+            | TextAreaEvent::SubmitNow => {}
         }
     }
 

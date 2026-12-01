@@ -2,9 +2,10 @@ use std::sync::Arc;
 
 use gpui::{Entity, Subscription};
 use qd_cache::NoteId;
-use qd_github::LineSide;
+use qd_github::{LineSide, PullRequestRevision};
 
 use super::loaded_file::LoadedFile;
+use super::post_outcome::PostOutcome;
 use crate::text_area::TextArea;
 
 /// The comment being written or edited, with its text area.
@@ -13,6 +14,16 @@ pub struct CommentEditor {
     pub text: Entity<TextArea>,
     /// Original replacement text at the current inline anchor, read once per range change.
     pub(super) suggestion_source: Option<Arc<str>>,
+    /// The shown head and base when it opened (`None` while unknown): the
+    /// revision a new comment's lines are of.
+    pub opened_on: Option<PullRequestRevision>,
+    /// What became of Comment now / Reply now, shown where the hint is
+    /// until the next keystroke or the next try.
+    pub post_outcome: Option<PostOutcome>,
+    /// A post of this editor failed unclearly: it may have been posted. A
+    /// warning about GitHub, not about the text, so typing keeps it; it
+    /// goes with the next post or the editor.
+    pub may_have_been_posted: bool,
     /// Keeps the text area's events (submit, cancel, changes) observed.
     pub _subscription: Subscription,
 }

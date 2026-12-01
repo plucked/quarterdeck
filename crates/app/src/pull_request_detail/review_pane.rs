@@ -1,13 +1,15 @@
 use gpui::{Entity, Subscription, Task};
-use qd_cache::NoteDestination;
+use qd_cache::{NoteDestination, ReviewNote};
 
 use super::comment_editor::CommentEditor;
 use super::comment_placement::CommentPlacement;
 use super::copied_thread_link::CopiedThreadLink;
+use super::failed_post_check::FailedPostCheck;
 use super::operation_status::OperationStatus;
 use super::placed_card::PlacedCard;
 use super::review_comments::ReviewComments;
 use super::side_panel_tab::SidePanelTab;
+use super::single_comment_post::SingleCommentPost;
 use crate::claude_session_picker::ClaudeSessionPicker;
 use crate::text_area::TextArea;
 
@@ -40,6 +42,18 @@ pub struct ReviewPane {
     /// submission would keep the drafts GitHub took, and they would be
     /// posted again.
     pub submission: Option<Task<()>>,
+    /// A single comment or reply posted right away (Comment now), while it
+    /// runs. Never replaced by another action and kept through a new review
+    /// showing, so its request always reports back and no second one starts.
+    pub single_post: Option<SingleCommentPost>,
+    /// The re-read after a single comment's post failed unclearly, while it
+    /// runs; Comment now waits for it.
+    pub failed_post_check: Option<FailedPostCheck>,
+    /// Single comments kept as drafts for a review that was not shown when
+    /// their post failed (another pull request, or this one still loading),
+    /// merged into the notes when a load of their scope lands. Kept through
+    /// `reset_review`, as the post was.
+    pub held_drafts: Vec<ReviewNote>,
     /// The conversation whose link was just copied, while its button says so.
     pub copied_link: Option<CopiedThreadLink>,
 }
@@ -70,6 +84,9 @@ impl Default for ReviewPane {
             load_task: None,
             action_task: None,
             submission: None,
+            single_post: None,
+            failed_post_check: None,
+            held_drafts: Vec::new(),
             copied_link: None,
         }
     }

@@ -9,6 +9,10 @@ pub enum TextAreaEvent {
     LayoutChanged,
     /// cmd-enter, or Return in a single-line area: the owner takes the text.
     Submit,
+    /// cmd-shift-enter: the owner takes the text for its second way of
+    /// sending it (a review comment posted right away); owners without one
+    /// ignore it.
+    SubmitNow,
     /// escape: the owner drops the edit.
     Cancel,
 }

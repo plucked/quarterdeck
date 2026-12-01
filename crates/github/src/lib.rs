@@ -48,6 +48,8 @@
 //! - `stack_layer.rs`: `StackLayer`, one pull request of a stack.
 //! - `unified_diff.rs`: splits a `git diff` into changed files.
 //! - `graphql_response.rs`: the envelope of a GraphQL answer, data or errors.
+//! - `graphql_problem.rs`: `GraphQlProblem`, one error of a failed GraphQL answer: its type and path depth.
+//! - `graphql_data_shape.rs`: `GraphQlDataShape`, what a failed GraphQL answer held as data.
 //! - `line_side.rs`: `LineSide`, the old or new side of a diff line.
 //! - `review_event.rs`: `ReviewEvent`, comment, approve or request changes.
 //! - `review_thread.rs`: `ReviewThread` and `ThreadComment`, a conversation on the diff.
@@ -96,6 +98,8 @@ mod file_text_query;
 mod file_text_requests;
 mod github_client;
 mod github_error;
+mod graphql_data_shape;
+mod graphql_problem;
 mod graphql_response;
 mod http_response;
 mod keychain_token;
@@ -167,6 +171,8 @@ pub use file_text::FileText;
 pub use file_text_location::FileTextLocation;
 pub use github_client::GitHubClient;
 pub use github_error::GitHubError;
+pub use graphql_data_shape::GraphQlDataShape;
+pub use graphql_problem::GraphQlProblem;
 pub use keychain_token::{delete_stored_token, store_token};
 pub use label::Label;
 pub use line_side::LineSide;

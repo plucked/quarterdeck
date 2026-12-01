@@ -36,6 +36,7 @@ actions!(
         Paste,
         Cut,
         Submit,
+        SubmitNow,
         Cancel,
         ShowCharacterPalette
     ]
@@ -86,6 +87,7 @@ pub fn bind_text_area_keys(cx: &mut App) {
         KeyBinding::new("cmd-v", Paste, context),
         KeyBinding::new("cmd-x", Cut, context),
         KeyBinding::new("cmd-enter", Submit, context),
+        KeyBinding::new("cmd-shift-enter", SubmitNow, context),
         KeyBinding::new("escape", Cancel, context),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, context),
     ]);

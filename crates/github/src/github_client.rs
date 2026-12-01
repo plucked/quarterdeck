@@ -1,4 +1,5 @@
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use ureq::Agent;
@@ -109,16 +110,29 @@ impl GitHubClient {
     }
 
     /// Sends a GraphQL query or mutation and decodes its data; GraphQL
-    /// errors (reported with status 200) become [`GitHubError::Api`], a
-    /// used-up budget (`RATE_LIMITED`) a throttling error.
+    /// errors (reported with status 200) become [`GitHubError::GraphQl`]
+    /// with their types, a used-up budget (`RATE_LIMITED`) a throttling error.
     pub(crate) fn graphql<T: DeserializeOwned>(
         &self,
         query: &str,
         variables: &serde_json::Value,
     ) -> Result<T, GitHubError> {
-        self.graphql_answer(query, variables)?
+        self.graphql_answer(query, variables, None)?.into_data()
+    }
+
+    /// [`Self::graphql`] given up after `timeout` from sending to the end of
+    /// the answer, for a request the reader waits on, whose hang would
+    /// otherwise hold them for good. Only this request has the limit; the
+    /// agent's other requests keep theirs. A timeout is
+    /// [`GitHubError::Http`], after which GitHub may or may not have acted.
+    pub(crate) fn graphql_within<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: &serde_json::Value,
+        timeout: Duration,
+    ) -> Result<T, GitHubError> {
+        self.graphql_answer(query, variables, Some(timeout))?
             .into_data()
-            .map_err(graphql_error)
     }
 
     /// [`Self::graphql`], keeping data GitHub sent without the parts the
@@ -128,23 +142,25 @@ impl GitHubClient {
         query: &str,
         variables: &serde_json::Value,
     ) -> Result<T, GitHubError> {
-        self.graphql_answer(query, variables)?
+        self.graphql_answer(query, variables, None)?
             .into_data_or_forbidden()
-            .map_err(graphql_error)
     }
 
-    /// Sends a GraphQL query or mutation and decodes the whole answer.
+    /// Sends a GraphQL query or mutation and decodes the whole answer,
+    /// within `timeout` when given (else the agent's limits).
     fn graphql_answer<T: DeserializeOwned>(
         &self,
         query: &str,
         variables: &serde_json::Value,
+        timeout: Option<Duration>,
     ) -> Result<GraphQlResponse<T>, GitHubError> {
         let request = serde_json::json!({ "query": query, "variables": variables });
-        let builder = self.with_headers(
-            self.agent.post(format!("{API_BASE}/graphql")),
-            JSON_MEDIA_TYPE,
-            None,
-        );
+        let post = self.agent.post(format!("{API_BASE}/graphql"));
+        let post = match timeout {
+            Some(timeout) => post.config().timeout_global(Some(timeout)).build(),
+            None => post,
+        };
+        let builder = self.with_headers(post, JSON_MEDIA_TYPE, None);
         let response = self.read_response(builder.send_json(&request)?, &mut |_| {})?;
         decode_graphql_answer(&response)
     }
@@ -281,7 +297,7 @@ impl GitHubClient {
 fn decode_graphql_answer<T: DeserializeOwned>(
     response: &HttpResponse,
 ) -> Result<GraphQlResponse<T>, GitHubError> {
-    let answer: GraphQlResponse<T> = serde_json::from_str(&response.body)?;
+    let answer = GraphQlResponse::<T>::parse(&response.body)?;
     if !answer.is_rate_limited() {
         return Ok(answer);
     }
@@ -297,7 +313,9 @@ fn decode_graphql_answer<T: DeserializeOwned>(
     })
 }
 
-/// A GraphQL failure (reported with status 200) as an API error.
+/// An answer GitHub sent with status 200 that does not hold what was asked
+/// (no such pull request, a repeated cursor, a revision mismatch), as an
+/// API error; GraphQL's own errors are [`GitHubError::GraphQl`].
 pub(crate) fn graphql_error(message: String) -> GitHubError {
     GitHubError::Api {
         status: StatusCode::OK.as_u16(),
@@ -398,14 +416,24 @@ mod tests {
         assert_eq!(error.retry_after(), None);
     }
 
-    /// An ordinary GraphQL error still fails as an API error, not throttling.
+    /// An ordinary GraphQL error fails as a GraphQL error with its type,
+    /// not throttling, shown as the 200 answer it is.
     #[test]
-    fn ordinary_graphql_error_stays_api() {
+    fn ordinary_graphql_error_stays_a_graphql_error() {
         let body = r#"{"data": null, "errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a PullRequest"}]}"#;
         let decoded =
             decode_graphql_answer::<serde_json::Value>(&answer(body, None, None)).unwrap();
-        let error = decoded.into_data().map_err(graphql_error).err().unwrap();
+        let error = decoded.into_data().err().unwrap();
         assert!(!error.is_throttled());
-        assert!(matches!(error, GitHubError::Api { status: 200, .. }));
+        assert_eq!(error.retry_after(), None);
+        assert!(matches!(
+            &error,
+            GitHubError::GraphQl { problems, data: crate::GraphQlDataShape::Absent, .. }
+                if problems.len() == 1 && problems[0].kind.as_deref() == Some("NOT_FOUND")
+        ));
+        assert_eq!(
+            error.to_string(),
+            "GitHub API returned 200: Could not resolve to a PullRequest"
+        );
     }
 }

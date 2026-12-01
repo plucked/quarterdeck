@@ -1243,6 +1243,9 @@ mod refresh_tests {
                 },
                 _subscription: cx.subscribe(&text, |_, _, _: &TextAreaEvent, _| {}),
                 suggestion_source: None,
+                opened_on: None,
+                post_outcome: None,
+                may_have_been_posted: false,
                 text,
             });
             detail.recheck_shown_revision(cx);
@@ -1422,6 +1425,9 @@ mod refresh_tests {
                 },
                 _subscription: cx.subscribe(&text, |_, _, _: &TextAreaEvent, _| {}),
                 suggestion_source: None,
+                opened_on: None,
+                post_outcome: None,
+                may_have_been_posted: false,
                 text: text.clone(),
             });
             detail.show(Some(pull_request(1, "new")), None, cx);

@@ -21,9 +21,21 @@ impl PullRequestDetail {
         body: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(scope) = self.review_scope().cloned() else {
-            return;
-        };
+        if let Some(note) = self.new_note(path, anchor, destination, body) {
+            self.put_note(note, cx);
+        }
+    }
+
+    /// A new note of the shown scope at the shown revision, with its code
+    /// excerpt; `None` while no scope is loaded.
+    pub(super) fn new_note(
+        &self,
+        path: String,
+        anchor: NoteAnchor,
+        destination: NoteDestination,
+        body: String,
+    ) -> Option<ReviewNote> {
+        let scope = self.review_scope().cloned()?;
         let now = unix_now();
         let excerpt = match &anchor {
             NoteAnchor::Line {
@@ -40,7 +52,7 @@ impl PullRequestDetail {
             }),
             NoteAnchor::Reply { .. } => None,
         };
-        let note = ReviewNote {
+        Some(ReviewNote {
             head_sha: self.shown_head_sha.clone(),
             base_sha: self.shown_base_sha.clone(),
             excerpt,
@@ -52,9 +64,17 @@ impl PullRequestDetail {
             body,
             created_at: now,
             updated_at: now,
-        };
-        self.review_mut().comments.notes.push(note.clone());
-        self.review_mut().claude_picker = None;
+        })
+    }
+
+    /// Saves `note`, and shows it when its scope is the shown one (else it
+    /// shows once that pull request or range is loaded again); the caller
+    /// lays the rows out again.
+    pub(super) fn put_note(&mut self, note: ReviewNote, cx: &mut Context<Self>) {
+        if self.review_scope() == Some(&note.scope) {
+            self.review_mut().comments.notes.push(note.clone());
+            self.review_mut().claude_picker = None;
+        }
         UiStateRecorder::record_review_change(cx, ReviewChange::PutNote(note));
     }
 

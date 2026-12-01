@@ -1,3 +1,5 @@
+use crate::{GraphQlDataShape, GraphQlProblem};
+
 /// Every way a GitHub call can fail.
 #[derive(Debug, thiserror::Error)]
 pub enum GitHubError {
@@ -29,6 +31,18 @@ pub enum GitHubError {
     /// by its `message` when it is GitHub's JSON error.
     #[error("GitHub API returned {status}: {}", api_message(body))]
     Api { status: u16, body: String },
+    /// A GraphQL answer (status 200) with errors instead of data, or with
+    /// neither: the errors' messages joined (`GitHub sent no data` when
+    /// there were none), each error's type and depth in order (none when
+    /// there were no errors), and what the answer held as data, so a caller
+    /// can tell a refused request from one that ran. Shown as a 200 answer,
+    /// as before it had a variant of its own.
+    #[error("GitHub API returned 200: {message}")]
+    GraphQl {
+        message: String,
+        problems: Vec<GraphQlProblem>,
+        data: GraphQlDataShape,
+    },
     /// The request did not complete (DNS, TLS, connection, body read).
     #[error("http error: {0}")]
     Http(#[from] ureq::Error),

@@ -77,6 +77,8 @@ impl PullRequestDetail {
         review.comments = ReviewComments::default();
         review.editor = None;
         review.load_task = None;
+        // The re-read a failed post waited for goes with the review.
+        review.failed_post_check = None;
         review.action_task = None;
         review.status = OperationStatus::Idle;
         review.claude_picker = None;

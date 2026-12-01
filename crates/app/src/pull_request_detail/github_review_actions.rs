@@ -3,7 +3,8 @@ use futures::channel::mpsc;
 use gpui::Context;
 use qd_cache::{NoteAnchor, NoteDestination, NoteId, ReviewNote, ReviewScope, ReviewSummary};
 use qd_github::{
-    GitHubError, NewReviewThread, NewThreadReply, ReviewEvent, ReviewSubmission, SubmittedPart,
+    GitHubError, NewReviewThread, NewThreadReply, PullRequestReviewState, ReviewEvent,
+    ReviewSubmission, SubmittedPart,
 };
 
 use super::detail_event::DetailEvent;
@@ -30,16 +31,19 @@ impl PullRequestDetail {
     }
 
     /// Reads GitHub's conversations and the viewer's pending review for the
-    /// shown pull request, following any additional thread and comment pages; combined reviews have none.
-    pub(super) fn load_github_review(&mut self, cx: &mut Context<Self>) {
+    /// shown pull request, following any additional thread and comment
+    /// pages; combined reviews have none. Says whether a read started (not
+    /// without a client, a single pull request or one shown). A finished read
+    /// ends the check after a failed single comment.
+    pub(super) fn load_github_review(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.can_review_on_github() {
-            return;
+            return false;
         }
         let Some(pull_request) = self.pull_request().cloned() else {
-            return;
+            return false;
         };
         let Ok(client) = self.services().github.clone() else {
-            return;
+            return false;
         };
         self.review_mut().comments.is_loading_github = true;
         cx.notify();
@@ -49,40 +53,55 @@ impl PullRequestDetail {
                 .spawn(async move { client.review_state(&pull_request.repo, pull_request.number) })
                 .await;
             detail
-                .update(cx, |detail, cx| {
-                    let comments = &mut detail.review_mut().comments;
-                    comments.is_loading_github = false;
-                    match state {
-                        Ok(state) => {
-                            comments.github_error = None;
-                            // Only thread changes affect the inline cards, their authors and row heights.
-                            let threads_changed = comments
-                                .github
-                                .as_ref()
-                                .map_or(&[][..], |shown| &shown.threads)
-                                != state.threads;
-                            if threads_changed {
-                                AvatarImages::load(
-                                    cx,
-                                    state
-                                        .threads
-                                        .iter()
-                                        .flat_map(|thread| &thread.comments)
-                                        .map(|comment| comment.author_avatar_url.clone()),
-                                );
-                            }
-                            comments.github = Some(state);
-                            if threads_changed {
-                                detail.rebuild_rows_in_place();
-                            }
-                        }
-                        Err(error) => comments.github_error = Some(format!("{error:#}").into()),
-                    }
-                    cx.notify();
-                })
+                .update(cx, |detail, cx| detail.take_in_review_state(state, cx))
                 .ok();
         });
         self.review_mut().load_task = Some(task);
+        true
+    }
+
+    /// Takes in a read of GitHub's conversations: the state shown, or the
+    /// error saying why it could not be read (the last state read stays).
+    /// The read also ends the check after an unclear single-comment
+    /// failure, telling it whether the read succeeded, and the open editor's
+    /// row is measured again, since its hint can change.
+    pub(super) fn take_in_review_state(
+        &mut self,
+        state: Result<PullRequestReviewState, GitHubError>,
+        cx: &mut Context<Self>,
+    ) {
+        let is_read = state.is_ok();
+        let comments = &mut self.review_mut().comments;
+        comments.is_loading_github = false;
+        match state {
+            Ok(state) => {
+                comments.github_error = None;
+                // Only thread changes affect the inline cards, their authors and row heights.
+                let threads_changed = comments
+                    .github
+                    .as_ref()
+                    .map_or(&[][..], |shown| &shown.threads)
+                    != state.threads;
+                if threads_changed {
+                    AvatarImages::load(
+                        cx,
+                        state
+                            .threads
+                            .iter()
+                            .flat_map(|thread| &thread.comments)
+                            .map(|comment| comment.author_avatar_url.clone()),
+                    );
+                }
+                comments.github = Some(state);
+                if threads_changed {
+                    self.rebuild_rows_in_place();
+                }
+            }
+            Err(error) => comments.github_error = Some(format!("{error:#}").into()),
+        }
+        self.finish_failed_post_check(is_read);
+        self.remeasure_editor_row();
+        cx.notify();
     }
 
     /// Runs one GitHub call off the main thread, saying what it does, then
@@ -166,6 +185,14 @@ impl PullRequestDetail {
         if self.review().submission.is_some() {
             return;
         }
+        // A single comment on its way could meet the pending review a submission starts.
+        if self.review().single_post.is_some() {
+            self.review_mut().status = OperationStatus::Failed(
+                "A comment is still being posted to GitHub. Submit once it is done.".into(),
+            );
+            cx.notify();
+            return;
+        }
         let (Some(state), Ok(client)) = (
             self.review().comments.github.clone(),
             self.services().github.clone(),
@@ -234,6 +261,8 @@ impl PullRequestDetail {
                 .ok();
         });
         self.review_mut().submission = Some(task);
+        // Comment now waits while a submission runs, and its hint says so.
+        self.remeasure_editor_row();
         cx.notify();
     }
 
@@ -252,6 +281,7 @@ impl PullRequestDetail {
         if let Some(task) = self.review_mut().submission.take() {
             task.detach();
         }
+        self.remeasure_editor_row();
 
         // The saved summary of a submitted review goes, whatever shows now.
         if submitted.is_ok() {

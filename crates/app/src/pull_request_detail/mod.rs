@@ -9,7 +9,7 @@
 //! and the side panel's Files, Review, Actions (merge, close) and Checks tabs.
 //!
 //! Files:
-//! - `tests/`: interaction scenarios for diff Find and split comment anchors.
+//! - `tests/`: interaction scenarios for diff Find, split comment anchors, conversation cards and Comment now.
 //! - `review_publication_gate.rs`: nonblocking arbitration of cancellation and durable publication.
 //! - `review_run_id.rs`: unique identities for concurrent review agent generations.
 //! - `review_agent_task.rs`: generation identity, snapshot and cancellation owned by a live task.
@@ -115,6 +115,22 @@
 //! - `comment_scope.rs`: `CommentScope`, whether GitHub's comments show with the local notes.
 //! - `composer_opening.rs`: `ComposerOpening`, a new comment or stretching the open one.
 //! - `comment_editor.rs`: `CommentEditor`, the comment being written and what it is for.
+//! - `comment_now.rs`: `CommentNow`, whether the open editor offers Comment now / Reply now (posting right away, outside the review) and whether it can be used.
+//! - `comment_now_facts.rs`: `CommentNowFacts`, what that decision is made from.
+//! - `comment_now_block.rs`: `CommentNowBlock`, why Comment now shows but cannot be used yet.
+//! - `github_connection.rs`: `GitHubConnection`, whether a GitHub client exists.
+//! - `conversations_read.rs`: `ConversationsRead`, how far GitHub's conversations are read and whether the viewer has a pending review.
+//! - `single_comment_kind.rs`: `SingleCommentKind`, a comment or a reply posted right away, with its labels and hints.
+//! - `single_post_activity.rs`: `SinglePostActivity`, whether a single comment is being posted, from the open editor or another.
+//! - `single_comment.rs`: `SingleComment`, the one comment or reply posted right away, and its request.
+//! - `single_comment_post.rs`: `SingleCommentPost`, a single comment on its way to GitHub, in a slot nothing else replaces, with the draft to keep should it fail.
+//! - `single_post_failure.rs`: `SinglePostFailure`, why a single comment was not posted (or may not have been), and `certainty`, a clear refusal or unclear.
+//! - `failure_certainty.rs`: `FailureCertainty`, whether GitHub may have stored a comment whose post failed.
+//! - `read_after_failure.rs`: `ReadAfterFailure`, whether the conversations are read again after a failed single comment, gated, plainly or not at all.
+//! - `failed_post_check.rs`: `FailedPostCheck`, the re-read after an unclear failure, which Comment now waits for.
+//! - `post_report.rs`: `PostReport`, what the editor's line says about its Comment now: outcome, may-have-been-posted warning, and the check it waits for.
+//! - `post_outcome.rs`: `PostOutcome`, what the editor says became of its Comment now: failed, or posted with later changes kept.
+//! - `single_comment_actions.rs`: Comment now / Reply now: deciding, posting, and taking in GitHub's answer.
 //! - `operation_status.rs`: `OperationStatus`, how the last review or pull request action went, and its line.
 //! - `side_panel_tab.rs`: `SidePanelTab`, files, review, actions or checks.
 //! - `review_actions.rs`: where new comments go, which cards show and where, starting the review over.
@@ -180,6 +196,9 @@ mod comment_card;
 mod comment_card_rendering;
 mod comment_editing;
 mod comment_editor;
+mod comment_now;
+mod comment_now_block;
+mod comment_now_facts;
 mod comment_placement;
 mod comment_range;
 mod comment_scope;
@@ -187,6 +206,7 @@ mod commit_check;
 mod composer_opening;
 mod context_expansion;
 mod context_loads;
+mod conversations_read;
 mod copied_thread_link;
 mod destination_switch_rendering;
 mod detail_content;
@@ -210,6 +230,8 @@ mod diff_line_ref;
 mod diff_selection;
 mod diff_selection_actions;
 mod diff_size;
+mod failed_post_check;
+mod failure_certainty;
 mod fetch_changed_files;
 mod fetch_combined_files;
 mod fetch_file_text;
@@ -225,6 +247,7 @@ mod file_tree_state;
 mod filter_rendering;
 mod folder_summary;
 mod folder_viewed_state;
+mod github_connection;
 mod github_review_actions;
 mod highlighted_diff;
 mod large_diff_refolding;
@@ -241,6 +264,8 @@ mod pending_brief;
 mod pending_guided_review;
 mod place_in_file;
 mod placed_card;
+mod post_outcome;
+mod post_report;
 mod pull_request_actions;
 mod pull_request_detail;
 mod review_actions;
@@ -251,6 +276,7 @@ mod review_panel_rendering;
 mod review_save_actions;
 mod scoped_file;
 
+mod read_after_failure;
 mod recheck_facts;
 mod recheck_failure;
 mod recheck_status;
@@ -271,6 +297,12 @@ mod show_change;
 mod side_panel_actions;
 mod side_panel_rendering;
 mod side_panel_tab;
+mod single_comment;
+mod single_comment_actions;
+mod single_comment_kind;
+mod single_comment_post;
+mod single_post_activity;
+mod single_post_failure;
 mod smart_filter_actions;
 mod smart_filter_job;
 mod smart_filter_state;

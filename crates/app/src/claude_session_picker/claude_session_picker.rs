@@ -48,7 +48,9 @@ impl ClaudeSessionPicker {
                     }
                     TextAreaEvent::Submit => picker.send_review(cx),
                     TextAreaEvent::Cancel => picker.clear_search(cx),
-                    TextAreaEvent::LayoutChanged | TextAreaEvent::FormattingChanged => {}
+                    TextAreaEvent::LayoutChanged
+                    | TextAreaEvent::FormattingChanged
+                    | TextAreaEvent::SubmitNow => {}
                 },
             );
         let mut picker = Self {

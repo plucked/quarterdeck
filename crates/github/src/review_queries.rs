@@ -68,9 +68,21 @@ mutation AddThread($reviewId: ID!, $path: String!, $body: String!, $line: Int!, 
 }
 ";
 
-/// Adds a reply to a thread, inside a pending review.
+/// Whether the viewer has a pending review on a pull request (only its
+/// author sees one), read right before a reply is posted on its own.
+pub(crate) const PENDING_REVIEW_QUERY: &str = r"
+query PendingReview($pullRequestId: ID!) {
+  node(id: $pullRequestId) {
+    ... on PullRequest { reviews(states: PENDING, first: 1) { nodes { id } } }
+  }
+}
+";
+
+/// Adds a reply to a thread: inside the pending review `reviewId`, or, when
+/// the variables leave `reviewId` out, on its own, posted at once (GitHub
+/// puts it into the viewer's pending review instead when there is one).
 pub(crate) const ADD_REPLY_MUTATION: &str = r"
-mutation AddReply($reviewId: ID!, $threadId: ID!, $body: String!) {
+mutation AddReply($reviewId: ID, $threadId: ID!, $body: String!) {
   addPullRequestReviewThreadReply(input: {pullRequestReviewId: $reviewId, pullRequestReviewThreadId: $threadId, body: $body}) {
     comment { id }
   }
@@ -359,6 +371,29 @@ impl ThreadNode {
     }
 }
 
+/// The answer of [`PENDING_REVIEW_QUERY`].
+#[derive(Deserialize)]
+pub(crate) struct PendingReviewData {
+    node: Option<PendingReviewsNode>,
+}
+
+#[derive(Deserialize)]
+struct PendingReviewsNode {
+    reviews: Option<Nodes<IdNode>>,
+}
+
+impl PendingReviewData {
+    /// Whether the viewer has a pending review, or why that is not known
+    /// (no such pull request).
+    pub fn has_pending_review(self) -> Result<bool, String> {
+        let reviews = self
+            .node
+            .and_then(|node| node.reviews)
+            .ok_or("GitHub knows no such pull request")?;
+        Ok(!reviews.nodes.is_empty())
+    }
+}
+
 /// The answer of [`ADD_REVIEW_MUTATION`].
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -390,6 +425,27 @@ pub(crate) struct IgnoredData {}
 mod tests {
     use super::*;
     use crate::graphql_response::GraphQlResponse;
+
+    /// The pending-review read says whether the viewer has one; a node that
+    /// is no pull request is an error, not "none".
+    #[test]
+    fn reads_whether_the_viewer_has_a_pending_review() {
+        let decode = |json: &str| {
+            let response: GraphQlResponse<PendingReviewData> = serde_json::from_str(json).unwrap();
+            response.into_data().unwrap().has_pending_review()
+        };
+        assert_eq!(
+            decode(r#"{"data":{"node":{"reviews":{"nodes":[{"id":"R_1"}]}}}}"#),
+            Ok(true)
+        );
+        assert_eq!(
+            decode(r#"{"data":{"node":{"reviews":{"nodes":[]}}}}"#),
+            Ok(false)
+        );
+        assert!(decode(r#"{"data":{"node":null}}"#).is_err());
+        assert!(decode(r#"{"data":{"node":{}}}"#).is_err());
+        assert!(PENDING_REVIEW_QUERY.contains("reviews(states: PENDING, first: 1)"));
+    }
 
     /// Threads read with their side, lines, permissions, comment links and pending comments.
     #[test]
