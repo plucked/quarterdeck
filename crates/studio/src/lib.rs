@@ -52,7 +52,7 @@
 //! - `workspace_progress.rs`: `WorkspaceProgress`, fetching or unpacking.
 //! - `workspace_error.rs`: `WorkspaceError`, why a workspace could not be prepared.
 //! - `workspace_root.rs`: `workspace_root`, the cache folder workspaces go in.
-//! - `clean_orphan_workspaces.rs`: removes workspaces left by an app process that is gone.
+//! - `clean_orphan_workspaces.rs`: removes review workspaces and prompt filter folders left by an app process that is gone.
 //! - `brief_record.rs`: `BriefRecord`, everything about how one brief was made.
 //! - `write_brief_report.rs`: `write_brief_report` and `report_root`, a folder reporting a brief for later tuning.
 //! - `utc_stamp.rs`: `utc_stamp`, a time as a UTC file-name stamp and readable text, for a report's folder.
@@ -210,7 +210,7 @@ pub use change_scope::ChangeScope;
 pub use checked_studio::CheckedStudio;
 pub use claude_model::ClaudeModel;
 pub use candidate_diff::CandidateDiff;
-pub use clean_orphan_workspaces::clean_orphan_workspaces;
+pub use clean_orphan_workspaces::{clean_orphan_filter_folders, clean_orphan_workspaces};
 pub use code_access::CodeAccess;
 pub use code_anchor::CodeAnchor;
 pub use code_side::CodeSide;

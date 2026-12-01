@@ -1,5 +1,5 @@
 use gpui::{App, Application, TitlebarOptions, WindowOptions, point, prelude::*, px, size};
-use qd_studio::{clean_orphan_workspaces, workspace_root};
+use qd_studio::{clean_orphan_filter_folders, clean_orphan_workspaces, workspace_root};
 
 use super::restore_window::restore_window;
 use super::show_startup_failure::show_startup_failure;
@@ -65,13 +65,15 @@ pub fn launch_app() {
             AppUpdater::start(cx);
             AvatarImages::install(cx);
 
-            // Review workspaces left by a crash or a forced quit during a brief
-            // go now. Detached: it is quick, and nothing waits for it.
+            // Review workspaces and prompt filter folders left by a crash or a
+            // forced quit during a run go now. Detached: it is quick, and
+            // nothing waits for it.
             cx.background_executor()
                 .spawn(async {
                     if let Some(root) = workspace_root() {
                         clean_orphan_workspaces(&root);
                     }
+                    clean_orphan_filter_folders();
                 })
                 .detach();
 
