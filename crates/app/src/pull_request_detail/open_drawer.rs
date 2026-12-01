@@ -1,10 +1,12 @@
-/// Which drawer opens under the Files header's search row: none, or the
-/// Kind and Type filters. One at a time, so drawers never stack.
+/// Which drawer opens under the Files header's search row: none, the Kind
+/// and Type filters, or the prompt filter. One at a time, so drawers never
+/// stack.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum OpenDrawer {
     #[default]
     Closed,
     Filters,
+    PromptFilter,
 }
 
 impl OpenDrawer {
@@ -19,7 +21,7 @@ impl OpenDrawer {
 mod tests {
     use super::*;
 
-    /// A toggle opens its drawer, and closes it when it is already open.
+    /// A toggle opens its drawer in place of the other, and closes it when it is already open.
     #[test]
     fn a_toggle_opens_and_closes_its_drawer() {
         assert_eq!(
@@ -29,6 +31,15 @@ mod tests {
         assert_eq!(
             OpenDrawer::Filters.toggled(OpenDrawer::Filters),
             OpenDrawer::Closed
+        );
+        // The prompt filter replaces the filters, and the other way round.
+        assert_eq!(
+            OpenDrawer::Filters.toggled(OpenDrawer::PromptFilter),
+            OpenDrawer::PromptFilter
+        );
+        assert_eq!(
+            OpenDrawer::PromptFilter.toggled(OpenDrawer::Filters),
+            OpenDrawer::Filters
         );
     }
 }

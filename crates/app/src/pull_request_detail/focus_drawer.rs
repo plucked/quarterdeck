@@ -16,6 +16,11 @@ pub(super) struct FocusDrawer {
     pub open: OpenDrawer,
     pub input: Entity<TextArea>,
     pub subscription: Option<Subscription>,
+    /// The prompt filter's instruction field (multi-line), kept for the session.
+    pub prompt_input: Entity<TextArea>,
+    pub prompt_subscription: Option<Subscription>,
+    /// The scroll of the prompt filter's list of matches.
+    pub match_scroll: UniformListScrollHandle,
     pub preview: Option<super::search_preview::SearchPreview>,
     pub preview_task: Option<Task<()>>,
     pub query_task: Option<Task<()>>,
@@ -33,10 +38,13 @@ pub(super) struct FocusDrawer {
 
 impl FocusDrawer {
     /// Starts with the persisted navigation mode and an empty, lazily loaded index.
-    pub fn new(mode: FilesMode, input: Entity<TextArea>) -> Self {
+    pub fn new(mode: FilesMode, input: Entity<TextArea>, prompt_input: Entity<TextArea>) -> Self {
         Self {
             mode,
             input,
+            prompt_input,
+            prompt_subscription: None,
+            match_scroll: UniformListScrollHandle::new(),
             open: OpenDrawer::Closed,
             subscription: None,
             preview: None,

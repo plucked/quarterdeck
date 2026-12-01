@@ -169,6 +169,17 @@
 //! - `review_save_actions.rs`: retrying completed drafts without another model run.
 //! - `brief_code.rs`: `BriefCode`, the shallow checkout of the head commit a brief's agent reads (or why there is none).
 //! - `smart_filter_state.rs`, `smart_filter_actions.rs`, `smart_filter_job.rs`: saved guided reviews and their agent run.
+//! - `prompt_filter_state.rs`: `PromptFilterState`, the Files drawer's prompt filter: instruction check, model, run, failure and result.
+//! - `prompt_filter_actions.rs`: opening the prompt filter drawer, starting, following and cancelling a run, applying or dismissing its result.
+//! - `prompt_filter_job.rs`: `PromptFilterJob`, one run's prompt and Claude process, on the background executor.
+//! - `prompt_filter_task.rs`: `PromptFilterTask`, the run in flight with its id, snapshot, candidates and cancel guard.
+//! - `prompt_filter_snapshot.rs`: `PromptFilterSnapshot`, the scope and commits a run or result was made for.
+//! - `prompt_filter_start.rs`: `PromptFilterStart`, whether a click on Filter starts a run, or why not.
+//! - `prompt_filter_result.rs`: `PromptFilterResult`, a finished run's matches waiting for the reviewer, and which files applying marks.
+//! - `prompt_filter_rendering.rs`: the prompt filter drawer: instruction, model, Filter, progress, failure, matches.
+//! - `instruction_check.rs`: `InstructionCheck`, whether the typed instruction is empty, fits or is too long.
+//! - `candidate_file.rs`: `CandidateFile`, an unviewed file a run judges, with its index and fingerprint.
+//! - `matched_file.rs`: `MatchedFile`, a file a run matched, with its reason, and where it is loaded now.
 //! - `brief_actions.rs`: writing a brief with Claude Code and cancelling it, its pages and reader.
 //! - `brief_handlers.rs`: `detail_brief_handlers`, what the brief's links and buttons do in the detail, and its report host.
 //! - `studio_request.rs`: `studio_request`, what the agent is told about the shown pull request and its files.
@@ -190,6 +201,7 @@ mod brief_pane_rendering;
 #[cfg(test)]
 mod brief_pane_tests;
 mod brief_row;
+mod candidate_file;
 mod change_diff_of;
 mod changed_files;
 mod changed_rows;
@@ -251,6 +263,7 @@ mod folder_viewed_state;
 mod github_connection;
 mod github_review_actions;
 mod highlighted_diff;
+mod instruction_check;
 mod large_diff_refolding;
 mod layer_request;
 mod line_counts;
@@ -259,6 +272,7 @@ mod load_progress;
 mod loaded_file;
 mod local_note_actions;
 mod local_review_export;
+mod matched_file;
 mod operation_status;
 mod parsed_description;
 mod pending_brief;
@@ -267,6 +281,14 @@ mod place_in_file;
 mod placed_card;
 mod post_outcome;
 mod post_report;
+mod prompt_filter_actions;
+mod prompt_filter_job;
+mod prompt_filter_rendering;
+mod prompt_filter_result;
+mod prompt_filter_snapshot;
+mod prompt_filter_start;
+mod prompt_filter_state;
+mod prompt_filter_task;
 mod pull_request_actions;
 mod pull_request_detail;
 mod review_actions;

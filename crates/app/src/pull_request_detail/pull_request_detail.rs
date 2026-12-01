@@ -28,6 +28,7 @@ use super::file_tree_state::FileTreeState;
 use super::load_progress::LoadProgress;
 use super::loaded_file::LoadedFile;
 use super::parsed_description::ParsedDescription;
+use super::prompt_filter_state::PromptFilterState;
 use super::recheck_facts::RecheckFacts;
 use super::recheck_failure::RecheckFailure;
 use super::recheck_status::RecheckStatus;
@@ -143,6 +144,8 @@ pub struct PullRequestDetail {
     pub(super) shown_head_sha: Option<String>,
     pub(super) shown_base_sha: Option<String>,
     pub(super) smart_filters: HashMap<ReviewScope, SmartFilterState>,
+    /// The Files drawer's prompt filter: instruction check, model, run and result.
+    pub(super) prompt_filter: PromptFilterState,
     /// The side panel's Checks tab, following the shown pull request.
     pub(super) checks: Entity<ChecksPanel>,
     /// Keep the observers of [`AppSettings`] and the avatars (header and
@@ -199,6 +202,7 @@ impl PullRequestDetail {
             .unwrap_or_default();
         let checks = cx.new(|_| ChecksPanel::new(services.clone()));
         let search_input = cx.new(|cx| crate::text_area::TextArea::single_line("Find files…", cx));
+        let prompt_input = cx.new(|cx| crate::text_area::TextArea::new("Hide all files that…", cx));
         let mut detail = Self {
             services,
             pull_request: None,
@@ -225,7 +229,8 @@ impl PullRequestDetail {
             file_tree: FileTreeState::new(layout.clone()),
             focus_drawer: super::focus_drawer::FocusDrawer::new(
                 layout.files_mode,
-                search_input.clone(),
+                search_input,
+                prompt_input,
             ),
             walkthrough: super::review_walkthrough::ReviewWalkthrough::default(),
             viewed_undo: Vec::new(),
@@ -247,6 +252,7 @@ impl PullRequestDetail {
             shown_head_sha: None,
             shown_base_sha: None,
             smart_filters: HashMap::new(),
+            prompt_filter: PromptFilterState::new(layout.prompt_filter_model),
             checks,
             review: ReviewPane {
                 destination: layout.comment_destination,
@@ -259,18 +265,30 @@ impl PullRequestDetail {
                 .side_panel,
             _subscriptions: [settings_subscription, Self::subscribe_to_avatars(cx)],
         };
-        detail.focus_drawer.subscription = Some(cx.subscribe(
-            &search_input,
-            |detail, _, event: &crate::text_area::TextAreaEvent, cx| {
-                detail.on_file_search(*event, cx);
-            },
-        ));
+        detail.subscribe_to_drawer_inputs(cx);
         detail.brief.mode = match layout.files_mode {
             qd_cache::FilesMode::Tree => super::detail_mode::DetailMode::Diff,
             qd_cache::FilesMode::Plan => super::detail_mode::DetailMode::GuidedReview,
         };
         detail.rebuild_rows(ScrollAnchor::Top);
         detail
+    }
+
+    /// Follows the Files drawer's two fields: the file search and the prompt
+    /// filter's instruction.
+    fn subscribe_to_drawer_inputs(&mut self, cx: &mut Context<Self>) {
+        self.focus_drawer.subscription = Some(cx.subscribe(
+            &self.focus_drawer.input,
+            |detail, _, event: &crate::text_area::TextAreaEvent, cx| {
+                detail.on_file_search(*event, cx);
+            },
+        ));
+        self.focus_drawer.prompt_subscription = Some(cx.subscribe(
+            &self.focus_drawer.prompt_input,
+            |detail, _, event: &crate::text_area::TextAreaEvent, cx| {
+                detail.on_prompt_filter_input(*event, cx);
+            },
+        ));
     }
 
     /// Guided rows stay isolated from ordinary browsing even when a selected step is retained.
@@ -511,6 +529,7 @@ impl PullRequestDetail {
             files_mode: self.focus_drawer.mode,
             stack_review: self.review_mode,
             comment_destination: self.review.destination,
+            prompt_filter_model: self.prompt_filter.model,
             ..self.file_tree.layout()
         }
     }
@@ -536,6 +555,7 @@ impl PullRequestDetail {
         let Some(pull_request) = pull_request else {
             self.recheck_status = RecheckStatus::Ready;
             self.focus_drawer.reset_contents();
+            self.prompt_filter.clear_for_new_files();
             self.viewed_undo.clear();
             self.switch_action_panel(None);
             self.pull_request = None;

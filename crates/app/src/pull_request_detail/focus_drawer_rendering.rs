@@ -24,6 +24,7 @@ impl PullRequestDetail {
             .map(|pane| match self.focus_drawer.open {
                 OpenDrawer::Closed => pane,
                 OpenDrawer::Filters => pane.child(self.render_filter_controls(cx)),
+                OpenDrawer::PromptFilter => pane.child(self.render_prompt_filter_drawer(cx)),
             })
             .child(match self.focus_drawer.mode {
                 FilesMode::Tree if !self.file_tree.search.query.trim().is_empty() => {
@@ -83,7 +84,8 @@ impl PullRequestDetail {
         )
     }
 
-    /// The first header row keeps scoped search beside the filter drawer toggle.
+    /// The first header row keeps scoped search beside the toggles of the
+    /// filter drawer and the prompt filter drawer.
     fn render_files_search_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let scope = self.file_tree.search.scope;
         let next_scope = match scope {
@@ -136,6 +138,34 @@ impl PullRequestDetail {
                     .child(
                         svg()
                             .path("icons/filter.svg")
+                            .size(px(14.))
+                            .text_color(theme::muted()),
+                    ),
+            )
+            .child(
+                div()
+                    .id("files-prompt-filter-toggle")
+                    .flex_none()
+                    .size(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .tooltip(TextTooltip::builder("Filter with prompt"))
+                    .when(
+                        self.focus_drawer.open == OpenDrawer::PromptFilter
+                            || self.prompt_filter.is_running()
+                            || self.prompt_filter.has_unapplied_result(),
+                        |button| button.bg(theme::selected()),
+                    )
+                    .hover(|style| style.bg(theme::hover()))
+                    .on_click(cx.listener(|detail, _, window, cx| {
+                        detail.toggle_prompt_filter_drawer(window, cx);
+                    }))
+                    .child(
+                        svg()
+                            .path("icons/sparkle.svg")
                             .size(px(14.))
                             .text_color(theme::muted()),
                     ),

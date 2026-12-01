@@ -89,6 +89,8 @@ impl PullRequestDetail {
         self.walkthrough = super::review_walkthrough::ReviewWalkthrough::default();
         self.end_diff_find(DiffFindEnd::ReviewChanged);
         self.focus_drawer.reset_contents();
+        // A run or result for the files shown before no longer fits; the instruction stays.
+        self.prompt_filter.clear_for_new_files();
         self.file_tree.search = super::file_search::FileSearch::default();
         self.focus_drawer
             .input
