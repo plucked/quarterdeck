@@ -74,8 +74,9 @@
 //! - `guided_review_guide.rs`, `run_guided_review.rs`: repair instructions and MCP-compatible Claude lifecycle.
 //! - `claude_model.rs`: `ClaudeModel`, the model a reviewer picks (Haiku, Sonnet, Opus, Fable) and its CLI alias.
 //! - `prompt_filter/`: the prompt filter draft: matches with reasons over frozen candidate paths, typed rejections, sealed receipts.
+//! - `prompt_filter_candidate.rs`, `candidate_diff.rs`: `PromptFilterCandidate`, a candidate path, and `CandidateDiff`, what its run does with its diff (write it, write nothing, keep it from being matched).
+//! - `write_prompt_filter_diffs.rs`: writes a filter run's diff files, each new and headed by its path.
 //! - `escaped_path.rs`: a path as prompt text shows it, control characters escaped.
-//! - `prompt_filter_candidate.rs`: `PromptFilterCandidate`, a candidate path and its numbered diff.
 //! - `prompt_filter_prompt.rs`, `prompt_filter_prompt_message.rs`: `prompt_filter_prompt` and `PromptFilterPrompt`, the filter's user message (the reviewer's instruction last, fenced) and its candidates.
 //! - `prompt_filter_guide.rs`: the filter's instructions: conservative matching, untrusted data, dividing the work among subagents.
 //! - `prompt_filter_mcp_handler.rs`: the filter's MCP tools over one synchronized draft.
@@ -109,6 +110,7 @@ mod change_scope;
 mod checked_studio;
 mod claude_event;
 mod claude_model;
+mod candidate_diff;
 mod clean_orphan_workspaces;
 mod code_access;
 mod code_anchor;
@@ -187,6 +189,7 @@ mod wire_graph;
 mod wire_role;
 mod wire_sequence;
 mod workspace_diff;
+mod write_prompt_filter_diffs;
 mod workspace_error;
 mod workspace_progress;
 mod workspace_root;
@@ -206,6 +209,7 @@ pub use callout_tone::CalloutTone;
 pub use change_scope::ChangeScope;
 pub use checked_studio::CheckedStudio;
 pub use claude_model::ClaudeModel;
+pub use candidate_diff::CandidateDiff;
 pub use clean_orphan_workspaces::clean_orphan_workspaces;
 pub use code_access::CodeAccess;
 pub use code_anchor::CodeAnchor;

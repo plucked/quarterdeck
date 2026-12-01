@@ -22,13 +22,21 @@ impl WorkspaceDiff {
         format!("{DIFFS_FOLDER}/{path}{DIFF_EXTENSION}")
     }
 
+    /// Where the diff of `path` is written under `workspace`:
+    /// `workspace/diffs/<path>.diff`; `None` for a path that would leave
+    /// that folder (`..`, absolute): paths come from GitHub.
+    pub(crate) fn file_in(workspace: &Path, path: &str) -> Option<PathBuf> {
+        contained_path(
+            &workspace.join(DIFFS_FOLDER),
+            &format!("{path}{DIFF_EXTENSION}"),
+        )
+    }
+
     /// Writes every diff under `workspace/diffs/`. A path that would leave
     /// that folder (`..`, absolute) is skipped: paths come from GitHub.
     pub fn write_all(workspace: &Path, diffs: &[Self]) -> std::io::Result<()> {
-        let root = workspace.join(DIFFS_FOLDER);
         for diff in diffs {
-            let Some(file) = contained_path(&root, &format!("{}{DIFF_EXTENSION}", diff.path))
-            else {
+            let Some(file) = Self::file_in(workspace, &diff.path) else {
                 continue;
             };
             if let Some(parent) = file.parent() {

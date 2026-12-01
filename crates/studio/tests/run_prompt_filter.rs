@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use qd_studio::{
-    AgentProgress, AgentRunError, ClaudeModel, PromptFilterAnswer, PromptFilterCandidate,
+    AgentProgress, AgentRunError, CandidateDiff, ClaudeModel, PromptFilterAnswer,
+    PromptFilterCandidate,
     PromptFilterMatch, PromptFilterRun, run_prompt_filter,
 };
 
@@ -16,7 +17,7 @@ use qd_studio::{
 /// diffs from its own folder, and returns only the sealed matches.
 #[test]
 fn repairs_marks_and_returns_the_sealed_matches() {
-    // Set up: candidates with diffs, one without, and two hostile paths.
+    // Set up: candidates with diffs, one without, one unmatchable, and two hostile paths.
     let home = tempfile::tempdir().unwrap();
     let program = fake_program(home.path(), "success");
     let absolute = home.path().join("absolute-escape");
@@ -46,9 +47,11 @@ fn repairs_marks_and_returns_the_sealed_matches() {
         result.answer.output["validation_receipt"],
         result.validation_receipt
     );
+    // Only the files the agent can judge are in the inventory: not the
+    // unmatchable one, nor the two whose diff file could not be written.
     assert!(progress.contains(&AgentProgress::Filtering {
         matched: 2,
-        total_files: 5
+        total_files: 3
     }));
     assert_eq!(
         progress
@@ -57,11 +60,11 @@ fn repairs_marks_and_returns_the_sealed_matches() {
             .find(|event| matches!(event, AgentProgress::Filtering { .. })),
         Some(&AgentProgress::Filtering {
             matched: 1,
-            total_files: 5
+            total_files: 3
         })
     );
 
-    // Expect: the run's folder held exactly the safe diffs, and nothing escaped it.
+    // Expect: the run's folder held exactly the safe diffs, each headed by its path, and nothing escaped it.
     let files: BTreeMap<String, String> =
         serde_json::from_str(&std::fs::read_to_string(home.path().join("files.json")).unwrap())
             .unwrap();
@@ -70,11 +73,11 @@ fn repairs_marks_and_returns_the_sealed_matches() {
         BTreeMap::from([
             (
                 "diffs/README.md.diff".to_owned(),
-                "README listing\n".to_owned()
+                "path: README.md\nREADME listing\n".to_owned()
             ),
             (
                 "diffs/src/lib.rs.diff".to_owned(),
-                "lib listing\n".to_owned()
+                "path: src/lib.rs\nlib listing\n".to_owned()
             ),
         ])
     );
@@ -186,18 +189,21 @@ fn cancellation_cleans_up() {
     assert_cleaned_up(home.path());
 }
 
-/// Two files with diffs, one without, one leaving the folder by `..` and one absolute.
+/// Two files with diffs, one without, one unmatchable, one leaving the
+/// folder by `..` and one absolute.
 fn candidates(absolute: &Path) -> Vec<PromptFilterCandidate> {
-    let candidate = |path: &str, diff: Option<&str>| PromptFilterCandidate {
+    let candidate = |path: &str, diff: CandidateDiff| PromptFilterCandidate {
         path: path.into(),
-        diff: diff.map(str::to_owned),
+        diff,
     };
+    let file = |listing: &str| CandidateDiff::File(listing.into());
     vec![
-        candidate("src/lib.rs", Some("lib listing\n")),
-        candidate("README.md", Some("README listing\n")),
-        candidate("logo.png", None),
-        candidate("../escape.rs", Some("escaped\n")),
-        candidate(absolute.to_str().unwrap(), Some("escaped\n")),
+        candidate("src/lib.rs", file("lib listing\n")),
+        candidate("README.md", file("README listing\n")),
+        candidate("logo.png", CandidateDiff::NoFile),
+        candidate("hidden.rs", CandidateDiff::Unmatchable),
+        candidate("../escape.rs", file("escaped\n")),
+        candidate(absolute.to_str().unwrap(), file("escaped\n")),
     ]
 }
 

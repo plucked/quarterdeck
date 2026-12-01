@@ -10,7 +10,7 @@ The reviewer will mark every matched file as viewed, and it disappears from the 
 
 # Judge from the diffs
 
-Read the diffs in the prompt. A diff that did not fit in the prompt is in your working folder as `diffs/<path>.diff` (for `src/lib.rs`: `diffs/src/lib.rs.diff`), in the same numbered form; read it with Read or Grep. A file without any diff (binary, generated, too large) can only match by what its path and status say.
+Read the diffs in the prompt. A diff that did not fit in the prompt is in your working folder as `diffs/<path>.diff` (for `src/lib.rs`: `diffs/src/lib.rs.diff`), in the same numbered form; read it with Read or Grep. Every diff file starts with a `path:` line naming the file it belongs to: when a candidate's diff file is missing or names another path, do not match that candidate. A file without any diff (binary, generated, too large) can only match by what its path and status say.
 
 # Reasons
 
