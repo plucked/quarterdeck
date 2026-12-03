@@ -394,18 +394,24 @@ fn a_finish_after_another_selection_is_recorded(cx: &mut TestAppContext) {
 }
 
 /// A direct re-read of an opened pull request may reopen it: a closed one
-/// read back open is open again, in its row and the selection.
+/// read back open, newer than the close (a reopen on GitHub), is open
+/// again, in its row and the selection.
 #[gpui::test]
 fn a_direct_reread_reopens_a_closed_one(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
-    let (queue, _, mut visual) = queue_window(cx, directory.path(), &opened_before());
+    // #8 closed, as last read at T0.
+    let mut opened = opened_before();
+    opened[1].updated_at = "2026-11-30T09:00:00Z".into();
+    let (queue, _, mut visual) = queue_window(cx, directory.path(), &opened);
     let row = visual.debug_bounds("queue-pull-request-8").unwrap();
     visual.simulate_click(row.center(), Modifiers::none());
     visual.run_until_parked();
 
-    // GitHub answers the issue read: #8 is open again.
-    let reopened = pull_request("gizmos", 8, "Closed gadget", "feature-e");
+    // GitHub answers the issue read asked for #8: open again, since T1.
+    let mut reopened = pull_request("gizmos", 8, "Closed gadget", "feature-e");
+    reopened.updated_at = "2026-12-02T08:00:00Z".into();
     queue.update(&mut visual, |queue, cx| {
+        queue.opened_read.awaited = Some(8);
         queue.apply_refetched_opened(Ok(reopened), cx);
     });
     let states = queue.read_with(&visual, |queue, _| {

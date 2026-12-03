@@ -5,10 +5,10 @@ use qd_cache::PullRequestListKey;
 use qd_github::{GitHubClient, PullRequest};
 
 use super::ReviewQueue;
+use super::listed_copy::copy_after_read;
 use super::opened_reread::OpenedReread;
 use super::queue_lists::QueueLists;
 use super::selection_origin::SelectionOrigin;
-use crate::shared_cache::SharedCache;
 
 impl ReviewQueue {
     /// Selects the opened pull request with id `id` from what is known at
@@ -45,6 +45,9 @@ impl ReviewQueue {
     /// [`OpenedReread::decide`] allows: always when not read this session,
     /// else not when it `was_selected` already or was read within a
     /// minute. A refresh of the queue never fetches opened pull requests.
+    /// The pull request read is awaited (`OpenedReadState::awaited`) until
+    /// the answer lands in [`Self::apply_refetched_opened`]; a merge or
+    /// close of it done here meanwhile drops the read.
     fn reread_opened(
         &mut self,
         pull_request: PullRequest,
@@ -53,7 +56,7 @@ impl ReviewQueue {
     ) {
         let id = pull_request.id;
         let now = Instant::now();
-        let last_read = self.opened_read_at.get(&id).copied();
+        let last_read = self.opened_read.read_at.get(&id).copied();
         match OpenedReread::decide(was_selected, last_read, now) {
             OpenedReread::Now => {}
             OpenedReread::AlreadySelected | OpenedReread::Fresh => return,
@@ -61,12 +64,13 @@ impl ReviewQueue {
         let Ok(client) = self.services.github.clone() else {
             return;
         };
-        self.opened_read_at.insert(id, now);
-        let cache = self.services.cache.clone();
-        self.opened_refresh_task = Some(cx.spawn(async move |queue, cx| {
+        self.opened_read.read_at.insert(id, now);
+        // A later re-read replaces this one, its task and the id it awaits.
+        self.opened_read.awaited = Some(id);
+        self.opened_read.task = Some(cx.spawn(async move |queue, cx| {
             let refetched = cx
                 .background_executor()
-                .spawn(async move { refetch_opened(&client, &cache, &pull_request) })
+                .spawn(async move { refetch_opened(&client, &pull_request) })
                 .await;
             queue
                 .update(cx, |queue, cx| queue.apply_refetched_opened(refetched, cx))
@@ -77,42 +81,49 @@ impl ReviewQueue {
     /// Notes that the opened pull request `id` was just read from GitHub,
     /// so picking it within the minute asks nothing.
     pub(super) fn record_opened_read(&mut self, id: u64) {
-        self.opened_read_at.insert(id, Instant::now());
+        self.opened_read.read_at.insert(id, Instant::now());
     }
 
-    /// Takes a re-read opened pull request in: its row, and the detail
-    /// when it is the one shown. A failure keeps what was known (stderr).
+    /// Takes a re-read opened pull request in, when it is still awaited (a
+    /// merge or close done here while it ran drops it): its row and the
+    /// selection when it is that one, each by [`copy_after_read`], so the
+    /// read never undoes a merge known here nor, unless newer, a close;
+    /// the row is cached by the same rule (`save_opened`'s list
+    /// replacement). A failure keeps what was known (stderr).
     pub(super) fn apply_refetched_opened(
         &mut self,
         refetched: anyhow::Result<PullRequest>,
         cx: &mut Context<Self>,
     ) {
-        let pull_request = match refetched {
-            Ok(pull_request) => pull_request,
+        // This read is over: nothing waits for it any more.
+        let awaited = self.opened_read.awaited.take();
+        let read = match refetched {
+            Ok(read) => read,
             Err(error) => {
                 eprintln!("opened pull request: keeping what was known: {error:#}");
                 return;
             }
         };
-        // Gone from the group meanwhile, or unchanged: nothing to show.
-        if self
-            .lists
-            .find_opened(pull_request.id)
-            .is_none_or(|known| known == &pull_request)
-        {
+        if awaited != Some(read.id) {
             return;
         }
+
+        // The row's copy after the read; gone from the group meanwhile, or nothing new: nothing to show.
+        let Some(copy) = self
+            .fetched
+            .find_opened(read.id)
+            .and_then(|opened| copy_after_read(opened, &read))
+        else {
+            return;
+        };
         self.change_opened(
             |lists| {
-                lists.update_opened(pull_request.clone());
+                lists.update_opened(copy.clone());
             },
             cx,
         );
-        let is_shown = self.selection_origin == SelectionOrigin::Opened
-            && self.is_selected(&pull_request.repo, pull_request.number);
-        if is_shown {
-            self.set_selected(Some(pull_request), SelectionOrigin::Opened, None, cx);
-        }
+        // The selection shows it too when it is that one, by the same rule.
+        self.take_read_into_selection(&read, cx);
     }
 
     /// Takes the opened pull request with id `id` out of the Opened group
@@ -184,18 +195,15 @@ impl ReviewQueue {
 
 /// Re-reads the issue of the opened `known` (1 core request) for its title,
 /// state, labels and `updated_at`, keeping the branches, stack and review
-/// known (the issues API lacks them), and caches it.
+/// known (the issues API lacks them). Nothing is cached here: the answer
+/// may land after a merge or close done here, so only the queue, which
+/// knows, decides what of it to keep and cache.
 ///
 /// Blocking: runs on the background executor.
-fn refetch_opened(
-    client: &GitHubClient,
-    cache: &SharedCache,
-    known: &PullRequest,
-) -> anyhow::Result<PullRequest> {
+fn refetch_opened(client: &GitHubClient, known: &PullRequest) -> anyhow::Result<PullRequest> {
     let mut pull_request = client.pull_request_by_number(&known.repo, known.number)?;
     pull_request.branches.clone_from(&known.branches);
     pull_request.stack.clone_from(&known.stack);
     pull_request.viewer_review = known.viewer_review;
-    cache.lock().put_pull_request(&pull_request)?;
     Ok(pull_request)
 }

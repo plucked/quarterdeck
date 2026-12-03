@@ -73,6 +73,7 @@
 //! - `opening_plan.rs`: `OpeningPlan`, what opening a pull request does (select its row, select it in Opened, add it to Opened, fetch it).
 //! - `pull_request_opening.rs`: opening a pull request by number or link, as its `OpeningPlan` says.
 //! - `opened_group_actions.rs`: the Opened group's actions: selecting (and re-reading) one, removing one, reconciling after a refresh, saving the list.
+//! - `opened_read_state.rs`: `OpenedReadState`, the session's re-reads of opened pull requests: the one in flight, the pull request it awaits, when each was last read.
 //! - `opened_reread.rs`: `OpenedReread`, whether picking an opened pull request reads it again from GitHub.
 //! - `pinned_pull_requests.rs`: the rules of the Pinned list (pin order, each once, at most 20, placeholders, a list's copy taken).
 //! - `pin_storage.rs`: `PinStorage`, whether the pins may change and be saved this session (not when the saved pins did not read).
@@ -112,6 +113,7 @@ mod open_target;
 mod opened_group_actions;
 mod opened_group_rendering;
 mod opened_pull_requests;
+mod opened_read_state;
 mod opened_reread;
 mod opening_plan;
 mod others_facet;

@@ -1,0 +1,135 @@
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use qd_github::{PullRequest, PullRequestState};
+
+use super::queue_window::{QueueSetup, click, mine, queue_window_from, selection, third_gadget};
+use crate::review_queue::ReviewQueue;
+use crate::review_queue::selection_origin::SelectionOrigin;
+use crate::shared_cache::SharedCache;
+
+/// When gizmos#9 was last read before the merge or close here.
+const LAST_READ: &str = "2026-11-29T09:00:00Z";
+/// When the merge or close here finished.
+const FINISHED_AT: &str = "2026-12-01T10:00:00Z";
+/// A version of the pull request older than that finish.
+const BEFORE_FINISH: &str = "2026-11-30T09:00:00Z";
+/// A version newer than that finish (a reopen on GitHub).
+const AFTER_FINISH: &str = "2026-12-02T08:00:00Z";
+
+/// An offline queue with gizmos#9 (open, last read at [`LAST_READ`]) in
+/// the Opened group, selected there.
+fn opened_and_selected(
+    cx: &mut TestAppContext,
+    directory: &std::path::Path,
+) -> (Entity<ReviewQueue>, SharedCache, VisualTestContext) {
+    let (queue, cache, mut visual) = queue_window_from(
+        cx,
+        directory,
+        &QueueSetup {
+            authored: &mine(),
+            opened: &[read_at(LAST_READ)],
+            ..QueueSetup::default()
+        },
+    );
+    click(&mut visual, "queue-pull-request-9");
+    assert_eq!(
+        selection(&queue, &mut visual),
+        (Some(9), SelectionOrigin::Opened)
+    );
+    (queue, cache, visual)
+}
+
+/// Gizmos#9 open as GitHub answered at `updated_at`.
+fn read_at(updated_at: &str) -> PullRequest {
+    let mut read = third_gadget();
+    updated_at.clone_into(&mut read.updated_at);
+    read
+}
+
+/// Gizmos#9's state in the Opened row, the selection and the cached row.
+fn states(
+    queue: &Entity<ReviewQueue>,
+    cache: &SharedCache,
+    visual: &mut VisualTestContext,
+) -> [PullRequestState; 3] {
+    let (opened, selected) = queue.read_with(visual, |queue, _| {
+        (
+            queue.lists().find_opened(9).unwrap().state,
+            queue.selected_pull_request().unwrap().state,
+        )
+    });
+    [
+        opened,
+        selected,
+        cache.lock().pull_request(9).unwrap().unwrap().state,
+    ]
+}
+
+/// A re-read of an opened pull request asked before a merge here lands
+/// after it: the merge drops the read, so none of its answer is taken and
+/// the merge stays on the Opened row, the selection and the cached row.
+#[gpui::test]
+fn a_reread_landing_after_a_merge_here_keeps_it_merged(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let (queue, cache, mut visual) = opened_and_selected(cx, directory.path());
+
+    // The re-read of #9 is in flight when the merge finishes; the merge drops it.
+    queue.update(&mut visual, |queue, cx| {
+        queue.opened_read.awaited = Some(9);
+        queue.on_pull_request_finished(9, PullRequestState::Merged, FINISHED_AT, cx);
+    });
+    visual.run_until_parked();
+    let awaited = queue.read_with(&visual, |queue, _| queue.opened_read.awaited);
+    assert_eq!(awaited, None);
+
+    // Its open answer, from before the merge, lands.
+    let mut answer = read_at(BEFORE_FINISH);
+    answer.title = "Renamed before the merge".into();
+    queue.update(&mut visual, |queue, cx| {
+        queue.apply_refetched_opened(Ok(answer), cx);
+    });
+    visual.run_until_parked();
+
+    assert_eq!(
+        states(&queue, &cache, &mut visual),
+        [PullRequestState::Merged; 3]
+    );
+    let title = queue.read_with(&visual, |queue, _| {
+        queue.lists().find_opened(9).unwrap().title.clone()
+    });
+    assert_eq!(title, "Third gadget");
+}
+
+/// A re-read of an opened pull request closed here, asked after the close,
+/// whose answer still has it open from before the close keeps it closed
+/// everywhere, the cached row too; a newer open answer (a reopen) is taken.
+#[gpui::test]
+fn a_lagging_reread_keeps_a_close_here_until_a_newer_reopen(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let (queue, cache, mut visual) = opened_and_selected(cx, directory.path());
+    queue.update(&mut visual, |queue, cx| {
+        queue.on_pull_request_finished(9, PullRequestState::Closed, FINISHED_AT, cx);
+    });
+    visual.run_until_parked();
+
+    // A later re-read; GitHub's answer still has it open, from before the close.
+    queue.update(&mut visual, |queue, cx| {
+        queue.opened_read.awaited = Some(9);
+        queue.apply_refetched_opened(Ok(read_at(BEFORE_FINISH)), cx);
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        states(&queue, &cache, &mut visual),
+        [PullRequestState::Closed; 3]
+    );
+
+    // Reopened on GitHub later: the newer answer is taken.
+    queue.update(&mut visual, |queue, cx| {
+        queue.opened_read.awaited = Some(9);
+        queue.apply_refetched_opened(Ok(read_at(AFTER_FINISH)), cx);
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        states(&queue, &cache, &mut visual),
+        [PullRequestState::Open; 3]
+    );
+}

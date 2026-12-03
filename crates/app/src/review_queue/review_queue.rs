@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::time::Instant;
 
 use gpui::{
     App, Context, Entity, FocusHandle, ListAlignment, ListOffset, ListState, SharedString,
@@ -17,6 +16,7 @@ use super::flat_repository_names::FlatRepositoryNames;
 use super::hidden_branches::without_hidden_branches;
 use super::layer_opening::OpeningLayer;
 use super::open_target::OpenTarget;
+use super::opened_read_state::OpenedReadState;
 use super::others_tab::OthersTab;
 use super::pin_storage::PinStorage;
 use super::pinned_read_state::PinnedReadState;
@@ -145,11 +145,9 @@ pub struct ReviewQueue {
     pub(super) opening: Option<OpeningPullRequest>,
     /// Why the last pull request could not be opened.
     pub(super) open_error: Option<SharedString>,
-    /// The re-read of the opened pull request just picked.
-    pub(super) opened_refresh_task: Option<Task<()>>,
-    /// When each opened pull request was last read from GitHub this
-    /// session, so picking it again within a minute asks nothing.
-    pub(super) opened_read_at: HashMap<u64, Instant>,
+    /// The re-reads of opened pull requests: the one in flight, the pull
+    /// request it awaits, when each was last read.
+    pub(super) opened_read: OpenedReadState,
     /// The "Open …" targets opened this session and the pull request each
     /// turned out to be (a renamed repository answers under its new name).
     pub(super) resolved: Vec<ResolvedTarget>,
@@ -285,8 +283,7 @@ impl ReviewQueue {
             search: QueueSearch::default(),
             opening: None,
             open_error: None,
-            opened_refresh_task: None,
-            opened_read_at: HashMap::new(),
+            opened_read: OpenedReadState::default(),
             resolved: Vec::new(),
             finished_write_task: None,
             #[cfg(test)]
