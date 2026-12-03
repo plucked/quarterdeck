@@ -204,7 +204,7 @@ impl ReviewQueue {
         let throttle =
             throttle.or(failure.map_or(RefreshThrottle::NotThrottled, RefreshThrottle::of_failure));
         if let Some(wait) = throttle.hold() {
-            self.refresh_schedule.hold_until(now + wait);
+            self.hold_refreshes_until(now + wait, cx);
         }
 
         // What to ask next: never while GitHub asks to wait, which would only fail.
@@ -248,10 +248,22 @@ impl ReviewQueue {
         cx.notify();
     }
 
+    /// Holds the refreshes on their own back until `until` (GitHub asked to
+    /// wait: a refresh, or the read of the pins after one, was throttled)
+    /// and moves the timed refresh already armed to the end of the hold.
+    /// While a refresh runs none is armed; its end arms the timer with the
+    /// hold.
+    pub(super) fn hold_refreshes_until(&mut self, until: Instant, cx: &mut Context<Self>) {
+        self.refresh_schedule.hold_until(until);
+        if self.auto_refresh_task.is_some() {
+            self.schedule_next_refresh(cx);
+        }
+    }
+
     /// Starts the timer for the next refresh: an interval after the last
     /// one, or once GitHub allows requests again. A failed refresh is retried
     /// on the same timer, not sooner.
-    fn schedule_next_refresh(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn schedule_next_refresh(&mut self, cx: &mut Context<Self>) {
         let delay = self.refresh_schedule.delay_until_next(Instant::now());
 
         self.auto_refresh_task = Some(cx.spawn(async move |queue, cx| {

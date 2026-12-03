@@ -163,12 +163,14 @@ impl ReviewQueue {
     /// merge or, unless newer, a close (`QueueLists::take_pinned_read`);
     /// the selection takes it by the same rule when it is that one; the
     /// pinned rows are cached by the same rule (`save_pinned`). A throttle
-    /// holds the refresh schedule; a failure keeps the last copy (stderr).
+    /// holds the refresh schedule and moves the timed refresh armed
+    /// already; a failure keeps the last copy (stderr).
     pub(super) fn apply_pinned_reading(&mut self, reading: PinnedReading, cx: &mut Context<Self>) {
         // This read is over: nothing waits for it any more.
         let awaited = std::mem::take(&mut self.pins_being_read);
+        // GitHub asked to wait: the timed refresh armed already moves to the end of the hold.
         if let Some(wait) = reading.throttle.hold() {
-            self.refresh_schedule.hold_until(Instant::now() + wait);
+            self.hold_refreshes_until(Instant::now() + wait, cx);
         }
         if let Some(error) = &reading.error {
             eprintln!("pinned pull requests: keeping the last known: {error}");

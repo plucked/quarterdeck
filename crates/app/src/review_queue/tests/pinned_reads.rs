@@ -1,9 +1,12 @@
+use std::time::{Duration, Instant};
+
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use qd_github::{PullRequest, PullRequestState};
 
 use super::queue_window::{QueueSetup, click, mine, queue_window_from, selection, third_gadget};
 use crate::review_queue::ReviewQueue;
 use crate::review_queue::read_pinned::PinnedReading;
+use crate::review_queue::refresh_status::RefreshStatus;
 use crate::review_queue::refresh_throttle::RefreshThrottle;
 use crate::review_queue::selection_origin::SelectionOrigin;
 use crate::shared_cache::SharedCache;
@@ -140,4 +143,59 @@ fn a_lagging_read_keeps_a_close_here_until_a_newer_reopen(cx: &mut TestAppContex
         states(&queue, &cache, &mut visual),
         [PullRequestState::Open; 3]
     );
+}
+
+/// Whether a refresh ran since the status was set to idle: offline, a
+/// refresh says at once that GitHub is not reachable.
+fn has_refreshed(queue: &Entity<ReviewQueue>, visual: &mut VisualTestContext) -> bool {
+    queue.read_with(visual, |queue, _| {
+        matches!(queue.refresh_status, RefreshStatus::Failed(_))
+    })
+}
+
+/// GitHub throttling the read of the pins holds the timed refresh armed
+/// before it (5 min after the last refresh) until the end of the wait it
+/// named (30 min); then it runs.
+#[gpui::test]
+fn a_throttled_read_of_the_pins_moves_the_timed_refresh(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let (queue, _, mut visual) = queue_window_from(
+        cx,
+        directory.path(),
+        &QueueSetup {
+            authored: &mine(),
+            pinned: &[third_gadget()],
+            ..QueueSetup::default()
+        },
+    );
+
+    // A refresh just finished and armed the next one; its read of the pins is in flight.
+    queue.update(&mut visual, |queue, cx| {
+        queue.refresh_status = RefreshStatus::Idle;
+        queue.refresh_schedule.record_finished(Instant::now());
+        queue.schedule_next_refresh(cx);
+        queue.pins_being_read = [9].into();
+    });
+
+    // GitHub throttles the read, asking for 30 minutes.
+    queue.update(&mut visual, |queue, cx| {
+        queue.apply_pinned_reading(
+            PinnedReading {
+                pull_requests: Vec::new(),
+                throttle: RefreshThrottle::Throttled {
+                    named_wait: Some(Duration::from_mins(30)),
+                },
+                error: Some("octo/gizmos#9: slow down".into()),
+            },
+            cx,
+        );
+    });
+
+    // Past the 5 minutes: nothing ran. Past the 30: the timed refresh ran.
+    visual.executor().advance_clock(Duration::from_mins(6));
+    visual.run_until_parked();
+    assert!(!has_refreshed(&queue, &mut visual));
+    visual.executor().advance_clock(Duration::from_mins(25));
+    visual.run_until_parked();
+    assert!(has_refreshed(&queue, &mut visual));
 }

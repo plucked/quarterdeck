@@ -27,9 +27,11 @@ impl RefreshSchedule {
         self.last_finished_at = Some(now);
     }
 
-    /// Holds refreshes on their own back until `until` (a budget's reset, or GitHub's `retry-after`).
+    /// Holds refreshes on their own back until `until` (a budget's reset,
+    /// or GitHub's `retry-after`); a later hold already set stays, so a
+    /// short wait seen by one request never shortens a used-up budget's.
     pub fn hold_until(&mut self, until: Instant) {
-        self.held_until = Some(until);
+        self.held_until = self.held_until.max(Some(until));
     }
 
     /// Whether refreshes on their own are held back at `now`.
@@ -161,5 +163,18 @@ mod tests {
             schedule.decide_on_activation(&RefreshStatus::Idle, Instant::now()),
             ActivationRefresh::Refresh
         );
+    }
+
+    /// A shorter hold seen later keeps the longer one; the timed refresh
+    /// waits for the end of the hold when that is later than its interval.
+    #[test]
+    fn a_hold_keeps_the_later_end_and_delays_the_timed_refresh() {
+        let start = Instant::now();
+        let mut schedule = finished_at(start);
+        schedule.hold_until(start + Duration::from_mins(30));
+        schedule.hold_until(start + Duration::from_mins(1));
+        assert_eq!(schedule.delay_until_next(start), Duration::from_mins(30));
+        assert!(schedule.is_held(start + Duration::from_mins(29)));
+        assert!(!schedule.is_held(start + Duration::from_mins(30)));
     }
 }
