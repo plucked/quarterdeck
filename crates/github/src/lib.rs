@@ -4,6 +4,7 @@
 //! keeps a tokio runtime out of the process.
 //!
 //! Files:
+//! - `blob_permalink.rs`: `BlobPermalink`, a link to lines of a file at a commit on GitHub's website, written and read back in one place.
 //! - `github_client.rs`: `GitHubClient`, the authenticated REST client: headers, GET, JSON and GraphQL requests.
 //! - `http_response.rs`: `HttpResponse`, one answer from GitHub read whole.
 //! - `response_reading.rs`: `GitHubClient::read_response`: counts the request, keeps the budget, reads the body and turns refusals into errors.
@@ -86,6 +87,7 @@
 
 mod aliased_pull_requests_query;
 mod api_usage;
+mod blob_permalink;
 mod changed_file_requests;
 mod check_contexts;
 mod check_outcome;
@@ -165,6 +167,7 @@ mod workflow_job_requests;
 mod workflow_jobs_response;
 
 pub use api_usage::{ApiUsage, ApiUsageSnapshot};
+pub use blob_permalink::BlobPermalink;
 pub use changed_file_requests::MAX_LISTED_FILES;
 pub use check_outcome::CheckOutcome;
 pub use conditional_response::ConditionalResponse;
