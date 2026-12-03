@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use qd_cache::{AgentPublication, ReviewScope};
-use qd_github::{PullRequest, RepoRef};
+use qd_github::{GitHubError, PullRequest, RepoRef};
 use qd_studio::{
     AgentProgress, BriefMcpRecord, BriefRecord, BriefRun, RequestLayer, StudioRequest, ToolCall,
     WorkspaceDiff, run_brief_review, studio_prompt,
@@ -20,6 +20,7 @@ use super::review_target::ReviewTarget;
 use crate::app_services::AppServices;
 use crate::brief_view::PreparedBrief;
 use crate::display_text::unix_now;
+use crate::shared_cache::SharedCache;
 use crate::ui_state::SharedUiStateStore;
 
 /// One brief to write, with everything its background run needs.
@@ -61,7 +62,19 @@ impl BriefJob {
         let snapshot_id = format!("head:{:?};base:{:?}", self.head_sha, self.base_sha);
         self.reserve_publication(&scope, &snapshot_id)?;
         let mut request = self.request;
-        read_layer_descriptions(&self.services, &self.pull_request.repo, &mut request.layers);
+        let repo = &self.pull_request.repo;
+        let read_from_github = self
+            .services
+            .github
+            .as_ref()
+            .ok()
+            .map(|client| move |number| client.pull_request_by_number(repo, number));
+        read_layer_descriptions(
+            &self.services.cache,
+            read_from_github.as_ref(),
+            repo,
+            &mut request.layers,
+        );
         let code = BriefCode::prepare(
             &self.services,
             &self.pull_request,
@@ -150,38 +163,42 @@ impl BriefJob {
     }
 }
 
-/// Fills in the descriptions of the stack layers that lack one: from the
-/// cache, else one request per layer (cached for next time). A layer that
-/// cannot be read keeps none; the prompt says so. Blocks: background
-/// executor.
-fn read_layer_descriptions(services: &AppServices, repo: &RepoRef, layers: &mut [RequestLayer]) {
+/// Fills in the descriptions of the stack layers of `repo` that lack one:
+/// from the cache, else one read per layer with `read_from_github` (a
+/// pull request by number, its issue; `None` without a client), cached
+/// for next time by the rule of [`SharedCache::cache_pull_request_read`]:
+/// a merge or close recorded on its row while the read ran is kept. A
+/// layer that cannot be read keeps none; the prompt says so. Blocks:
+/// background executor.
+fn read_layer_descriptions(
+    cache: &SharedCache,
+    read_from_github: Option<&impl Fn(u64) -> Result<PullRequest, GitHubError>>,
+    repo: &RepoRef,
+    layers: &mut [RequestLayer],
+) {
     for layer in layers
         .iter_mut()
         .filter(|layer| layer.description.is_none())
     {
-        let cached = services
-            .cache
-            .lock()
-            .pull_request_by_number(repo, layer.number);
-        let pull_request = match (cached, &services.github) {
-            (Ok(Some(cached)), _) => Some(cached),
-            (Ok(None) | Err(_), Ok(client)) => {
-                match client.pull_request_by_number(repo, layer.number) {
-                    Ok(fetched) => {
-                        if let Err(error) = services.cache.lock().put_pull_request(&fetched) {
-                            eprintln!("brief: cannot cache layer #{}: {error:#}", layer.number);
-                        }
-                        Some(fetched)
+        let cached = cache.lock().pull_request_by_number(repo, layer.number);
+        layer.description = match (cached, read_from_github) {
+            (Ok(Some(cached)), _) => cached.body,
+            (Ok(None) | Err(_), Some(read)) => match read(layer.number) {
+                Ok(fetched) => {
+                    // The description is the read's whichever state the cached row keeps.
+                    let description = fetched.body.clone();
+                    if let Err(error) = cache.cache_pull_request_read(fetched) {
+                        eprintln!("brief: cannot cache layer #{}: {error:#}", layer.number);
                     }
-                    Err(error) => {
-                        eprintln!("brief: cannot read layer #{}: {error:#}", layer.number);
-                        None
-                    }
+                    description
                 }
-            }
-            (Ok(None) | Err(_), Err(_)) => None,
+                Err(error) => {
+                    eprintln!("brief: cannot read layer #{}: {error:#}", layer.number);
+                    None
+                }
+            },
+            (Ok(None) | Err(_), None) => None,
         };
-        layer.description = pull_request.and_then(|pull_request| pull_request.body);
     }
 }
 
@@ -196,4 +213,117 @@ fn write_workspace_diffs(code: &BriefCode, diffs: &[WorkspaceDiff]) -> Result<()
     };
     WorkspaceDiff::write_all(folder, diffs)
         .map_err(|error| format!("Could not prepare the changed files: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use qd_cache::{GitHubCache, PullRequestListKey};
+    use qd_github::{PullRequestState, User};
+
+    use super::*;
+
+    /// Layer #5 of `octo/widgets` as GitHub answers it at `updated_at`.
+    fn layer(state: PullRequestState, updated_at: &str) -> PullRequest {
+        PullRequest {
+            id: 5,
+            number: 5,
+            repo: RepoRef {
+                owner: "octo".into(),
+                name: "widgets".into(),
+            },
+            title: "Layer five".into(),
+            body: Some(format!("Layer five at {updated_at}")),
+            author: User {
+                login: String::new(),
+                avatar_url: String::new(),
+            },
+            html_url: String::new(),
+            draft: false,
+            state,
+            created_at: String::new(),
+            updated_at: updated_at.into(),
+            labels: Vec::new(),
+            stack: None,
+            branches: None,
+            viewer_review: None,
+        }
+    }
+
+    /// A brief's request for layer #5's description, which it lacks.
+    fn layers_lacking_descriptions() -> Vec<RequestLayer> {
+        vec![RequestLayer {
+            number: 5,
+            title: "Layer five".into(),
+            description: None,
+        }]
+    }
+
+    /// Reads layer #5 not cached yet; while the read runs, a refresh lists
+    /// it and it is finished here (`finished` at `t5`); GitHub answers with
+    /// `answer`. Returns the description taken and the cached row's state
+    /// with its `updated_at`.
+    fn read_while_finished_here(
+        finished: PullRequestState,
+        answer: &PullRequest,
+    ) -> (Option<String>, PullRequestState, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = SharedCache::new(GitHubCache::open(&directory.path().join("cache")).unwrap());
+        let read_from_github = |number: u64| {
+            assert_eq!(number, 5);
+            let mut locked = cache.lock();
+            locked
+                .replace_list(
+                    PullRequestListKey::AUTHORED,
+                    &[layer(PullRequestState::Open, "t1")],
+                )
+                .unwrap();
+            locked.set_finished_state(5, finished, "t5").unwrap();
+            Ok(answer.clone())
+        };
+        let mut layers = layers_lacking_descriptions();
+        read_layer_descriptions(&cache, Some(&read_from_github), &answer.repo, &mut layers);
+        let row = cache.lock().pull_request(5).unwrap().unwrap();
+        (layers[0].description.clone(), row.state, row.updated_at)
+    }
+
+    /// A layer's read asked before a merge here and answering after it
+    /// gives its description but leaves the cached row merged.
+    #[test]
+    fn a_layer_read_landing_after_a_merge_here_keeps_it_merged() {
+        let read = read_while_finished_here(
+            PullRequestState::Merged,
+            &layer(PullRequestState::Open, "t4"),
+        );
+        assert_eq!(
+            read,
+            (
+                Some("Layer five at t4".into()),
+                PullRequestState::Merged,
+                "t5".into()
+            )
+        );
+    }
+
+    /// A layer closed here and reopened on GitHub after that (a newer open
+    /// answer) is cached open; one answering older keeps the close.
+    #[test]
+    fn a_layer_read_keeps_a_close_here_until_a_newer_reopen() {
+        let (_, lagging, _) = read_while_finished_here(
+            PullRequestState::Closed,
+            &layer(PullRequestState::Open, "t4"),
+        );
+        assert_eq!(lagging, PullRequestState::Closed);
+        let reopened = read_while_finished_here(
+            PullRequestState::Closed,
+            &layer(PullRequestState::Open, "t6"),
+        );
+        assert_eq!(
+            reopened,
+            (
+                Some("Layer five at t6".into()),
+                PullRequestState::Open,
+                "t6".into()
+            )
+        );
+    }
 }
