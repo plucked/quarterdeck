@@ -170,7 +170,7 @@ Validation when a widget arrives:
 
 1. `path` is in the PR's file list (renames resolved through the file's previous name).
 2. The line range lies in a hunk of that file, or within the file text at that commit (fetched once by blob SHA through the existing `fetch_file_text`, cached for good).
-3. For anything promotable to GitHub (`finding`, `suggested_change`), the range must be patch lines, the rule the comment composer already enforces.
+3. For anything promotable to GitHub (`finding`, `suggested_change`), the range must be patch lines, the rule the comment composer enforced when this was written. (It has since changed: the composer takes any shown line, and GitHub's API still takes line comments only inside the patch, so a comment beyond it goes to GitHub as a comment on the file whose first line links the lines at the head; a suggested change stays inside one hunk.)
 4. Ranges stay short (default ≤ 40 lines); `code_compare` sides must be the same logical location.
 
 Rejected anchors return an error to the agent with the nearest valid range ("line 212 is outside the patch; hunks of this file cover 180–205 and 240–266"). Quarterdeck keeps the resolved excerpt hash so an anchor can be re-checked after a re-run.
