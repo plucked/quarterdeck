@@ -9,6 +9,7 @@ use gpui::{
 use super::comment_history::{CommentHistory, EditSelection, EditSource};
 use super::line_mode::LineMode;
 use super::markdown_editor::MarkdownEditorState;
+use super::quote_continuation::LineBreakKey;
 use super::text_area_actions::{
     Backspace, Cancel, Cut, Delete, DeleteToLineStart, DeleteWordLeft, Down, Left, LineEnd,
     LineStart, Newline, Paste, Right, SelectAll, SelectDown, SelectLeft, SelectRight,
@@ -531,9 +532,17 @@ impl TextArea {
         cx.notify();
     }
 
-    /// Return continues a rich list, inserts a newline, or submits a single-line field.
+    /// Return continues a rich list or quote, inserts a newline, or submits a single-line field.
     fn on_newline(&mut self, _: &Newline, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.continue_rich_list(cx) {
+        if !self.continue_rich_list(cx) && !self.continue_rich_quote(LineBreakKey::Return, cx) {
+            self.insert_line_break(cx);
+        }
+    }
+
+    /// Shift-Return breaks the line: inside a rich list item with a plain newline (the
+    /// item's text goes on), on a quoted row with the row's quote markers repeated.
+    fn on_soft_break(&mut self, _: &SoftBreak, _: &mut Window, cx: &mut Context<Self>) {
+        if self.is_in_rich_list_item() || !self.continue_rich_quote(LineBreakKey::ShiftReturn, cx) {
             self.insert_line_break(cx);
         }
     }
@@ -658,7 +667,7 @@ impl Render for TextArea {
             .on_action(cx.listener(Self::on_select_to_line_end))
             .on_action(cx.listener(Self::on_select_all))
             .on_action(cx.listener(Self::on_newline))
-            .on_action(cx.listener(|area, _: &SoftBreak, _, cx| area.insert_line_break(cx)))
+            .on_action(cx.listener(Self::on_soft_break))
             .on_action(cx.listener(Self::on_paste))
             .on_action(cx.listener(Self::on_copy))
             .on_action(cx.listener(Self::on_cut))

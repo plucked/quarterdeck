@@ -14,6 +14,9 @@
 //! - `markdown_editor.rs`: a text area with GitHub Markdown formatting buttons.
 //! - `markdown_format.rs`: selection and caret edits for the formatting buttons.
 //! - `list_continuation.rs`: Return splits a rich list item or exits an empty one.
+//! - `quote_continuation.rs`: Return and Shift-Return repeat a quoted row's markers; Return
+//!   on a row holding only them leaves one level of quote.
+//! - `break_edit.rs`: `BreakEdit`, the replacement and caret a list or quote line break writes.
 //! - `rich_blocks.rs`: toggles paragraph, list and code block formatting.
 //! - `rich_line_runs.rs`: maps the Markdown projection’s styled runs to GPUI text runs.
 //! - `rich_editing.rs`: selection, formatting, clipboard and typing in the rich text mode.
@@ -25,11 +28,13 @@
 #[cfg(test)]
 mod tests;
 
+mod break_edit;
 mod comment_history;
 mod line_mode;
 mod list_continuation;
 mod markdown_editor;
 mod markdown_format;
+mod quote_continuation;
 mod rich_blocks;
 mod rich_editing;
 mod rich_inline_selection;

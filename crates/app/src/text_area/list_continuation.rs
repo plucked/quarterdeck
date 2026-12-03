@@ -4,46 +4,49 @@ use gpui::Context;
 use qd_markdown::{InlineMark, InlineStyle, RichDocument, container_continuation};
 
 use super::TextArea;
+use super::break_edit::BreakEdit;
 use super::markdown_format::code_delimiter;
 use super::text_boundaries::{line_end, line_start};
 
 /// `CommonMark` recognizes up to nine digits in an ordered list marker.
 const LARGEST_LIST_NUMBER: u32 = 999_999_999;
 
-/// One source replacement and the caret's byte offset within it.
-struct ListEdit {
-    source: Range<usize>,
-    replacement: String,
-    caret: usize,
-}
-
 impl TextArea {
     /// Performs a list split as one editing command so undo restores the original selection.
+    /// A selection spanning rows is replaced as if deleted first, so the text after it starts
+    /// the next item instead of trailing under this one as a lazy continuation.
     pub(super) fn continue_rich_list(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(rich) = &self.markdown.rich else {
             return false;
         };
-        // Source mode, code fences and selections across paragraphs use ordinary Return.
+        // Source mode and code fences use ordinary Return.
         let selection = self.marked_range.as_ref().unwrap_or(&self.selected_range);
         let text = self.text();
         let row = line_start(text, selection.start);
         let end = line_end(text, selection.start);
-        if selection.end > end || rich.blocks.enclosing_fence(selection).is_some() {
+        if touches_fence(rich, selection) {
             return false;
         }
         let Some(marker) = rich.blocks.list_item_at(selection.start) else {
             return false;
         };
-        if selection.start < marker.end {
+        // A row below the item holding only container markers is a blank line the parser
+        // counts into the item's span; Return there belongs to the surrounding quote.
+        let marker_row = line_start(text, marker.start);
+        let is_blank_row = text[row..end]
+            .chars()
+            .all(|character| matches!(character, '>' | ' ' | '\t'));
+        if selection.start < marker.end || (row != marker_row && is_blank_row) {
             return false;
         }
 
         // Retain quote and indentation levels. An outer list marker on the same line
         // becomes padding so the next nested item remains under the same parent.
-        let marker_row = line_start(text, marker.start);
         let container = container_continuation(&text[marker_row..marker.start]);
-        let edit = if row == marker_row && text[marker.end..end].trim().is_empty() {
-            exit_list(text, row..end, container)
+        let is_empty_item =
+            selection.end <= end && row == marker_row && text[marker.end..end].trim().is_empty();
+        let edit = if is_empty_item {
+            leave_block(text, row..end, &container)
         } else {
             let next = next_marker(&text[marker.clone()]);
             split_item(rich, text, selection, &format!("\n{container}{next}"))
@@ -59,20 +62,37 @@ impl TextArea {
     }
 }
 
-/// A blank line separates the next paragraph from a lazy continuation of the previous item.
-fn exit_list(text: &str, row: Range<usize>, container: String) -> ListEdit {
+/// Whether Return must leave the selection to the code block rules: inside a fence,
+/// or across one, where the fence's own delimiters decide what the break becomes.
+pub(super) fn touches_fence(rich: &RichDocument, selection: &Range<usize>) -> bool {
+    rich.blocks.enclosing_fence(selection).is_some()
+        || rich
+            .blocks
+            .fences()
+            .iter()
+            .any(|fence| selection.start < fence.outer.end && fence.outer.start < selection.end)
+}
+
+/// Leaves an empty list item or quote line: the row keeps only `container`, the markers of the
+/// blocks around the one being left. A blank line in that container separates it from the
+/// paragraph above, so what is typed next is not read as a lazy continuation of that paragraph.
+pub(super) fn leave_block(text: &str, row: Range<usize>, container: &str) -> BreakEdit {
     let previous = text[..row.start]
         .strip_suffix('\n')
         .unwrap_or("")
         .rsplit('\n')
         .next()
         .unwrap_or("");
-    let replacement = if previous.trim().is_empty() {
-        container
+    // A line of only quote markers and spaces is already blank inside its container.
+    let previous_is_blank = previous
+        .chars()
+        .all(|character| matches!(character, '>' | ' ' | '\t'));
+    let replacement = if previous_is_blank {
+        container.to_owned()
     } else {
         format!("{container}\n{container}")
     };
-    ListEdit {
+    BreakEdit {
         source: row,
         caret: replacement.len(),
         replacement,
@@ -103,7 +123,7 @@ fn split_item(
     text: &str,
     selection: &Range<usize>,
     separator: &str,
-) -> ListEdit {
+) -> BreakEdit {
     // Markdown emphasis cannot open or close against whitespace. Keep adjacent
     // spaces outside the split delimiters and the caret before any following spaces.
     let left = text[..selection.start].trim_end_matches([' ', '\t']).len();
@@ -176,7 +196,7 @@ fn split_item(
     } else {
         replacement.len() - right_content_len
     };
-    ListEdit {
+    BreakEdit {
         source: cut,
         replacement,
         caret,

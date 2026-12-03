@@ -85,6 +85,16 @@ impl RichBlocks {
             .unwrap_or(row)
     }
 
+    /// The quote markers the parser read on this row, outermost first, each with the
+    /// optional space after it. A lazy continuation line inside a quote has none.
+    pub fn quote_markers(&self, row: usize) -> impl Iterator<Item = &Range<usize>> {
+        self.prefixes
+            .get(&row)
+            .into_iter()
+            .flatten()
+            .filter_map(|(kind, marker)| (*kind == BlockFormat::Quote).then_some(marker))
+    }
+
     pub fn list_prefix(&self, row: usize) -> Option<&Range<usize>> {
         self.prefixes
             .get(&row)?
