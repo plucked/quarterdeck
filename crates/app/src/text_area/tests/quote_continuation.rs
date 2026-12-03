@@ -148,6 +148,26 @@ fn shift_return_in_quotes(cx: &mut TestAppContext) {
     editor.update(visual, |area, _| assert_eq!(area.text(), "> - a\n"));
 }
 
+/// A quoted row holding only its markers below a list item's row is not part of the item:
+/// Shift-Return there continues the quote, as Return does, instead of a plain newline that
+/// would leave the quote.
+#[gpui::test]
+fn shift_return_on_an_empty_quoted_row_under_an_item(cx: &mut TestAppContext) {
+    let (editor, visual) = composer(cx);
+    // Leave the item with Return twice, then Shift-Return.
+    set_marked(&editor, visual, "> - a|");
+    visual.simulate_keystrokes("enter enter shift-enter");
+    editor.update(visual, |area, _| {
+        assert_eq!(area.text(), "> - a\n> \n> \n> ");
+        assert_eq!(area.cursor_offset(), area.text().len());
+    });
+
+    // The empty quoted row right below the item.
+    set_marked(&editor, visual, "> - a\n> |");
+    visual.simulate_keystrokes("shift-enter");
+    editor.update(visual, |area, _| assert_eq!(area.text(), "> - a\n> \n> "));
+}
+
 /// Return over a selection spanning rows acts as if the selection were deleted first: the
 /// text after it starts the next quoted line or list item instead of trailing lazily.
 #[gpui::test]

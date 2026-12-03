@@ -27,16 +27,11 @@ impl TextArea {
         if touches_fence(rich, selection) {
             return false;
         }
-        let Some(marker) = rich.blocks.list_item_at(selection.start) else {
+        let Some(marker) = list_item_holding(rich, text, selection.start) else {
             return false;
         };
-        // A row below the item holding only container markers is a blank line the parser
-        // counts into the item's span; Return there belongs to the surrounding quote.
         let marker_row = line_start(text, marker.start);
-        let is_blank_row = text[row..end]
-            .chars()
-            .all(|character| matches!(character, '>' | ' ' | '\t'));
-        if selection.start < marker.end || (row != marker_row && is_blank_row) {
+        if selection.start < marker.end {
             return false;
         }
 
@@ -60,6 +55,23 @@ impl TextArea {
         self.finish_edit_selection();
         true
     }
+}
+
+/// The marker of the list item holding byte `offset` of `text`, as Return and Shift-Return
+/// see it. A row below the item's marker row that holds only container markers (`> `) is a
+/// blank line the parser counts into the item's span, but a line break there belongs to the
+/// surrounding quote, so such a row is in no item.
+pub(super) fn list_item_holding<'a>(
+    rich: &'a RichDocument,
+    text: &str,
+    offset: usize,
+) -> Option<&'a Range<usize>> {
+    let marker = rich.blocks.list_item_at(offset)?;
+    let row = line_start(text, offset);
+    let is_markers_only = text[row..line_end(text, offset)]
+        .chars()
+        .all(|character| matches!(character, '>' | ' ' | '\t'));
+    (row == line_start(text, marker.start) || !is_markers_only).then_some(marker)
 }
 
 /// Whether Return must leave the selection to the code block rules: inside a fence,

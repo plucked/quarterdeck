@@ -5,7 +5,7 @@ use qd_markdown::{RichDocument, container_continuation};
 
 use super::TextArea;
 use super::break_edit::BreakEdit;
-use super::list_continuation::{leave_block, touches_fence};
+use super::list_continuation::{leave_block, list_item_holding, touches_fence};
 use super::text_boundaries::{line_end, line_start};
 
 /// Which key asked for the line break.
@@ -125,13 +125,14 @@ impl TextArea {
     }
 
     /// Whether the selection starts inside a rich list item, where Shift-Return keeps its
-    /// plain line break (a deliberate continuation of the item's text).
+    /// plain line break (a deliberate continuation of the item's text). A row of only quote
+    /// markers below the item's row is in the quote, not the item.
     pub(super) fn is_in_rich_list_item(&self) -> bool {
         let selection = self.marked_range.as_ref().unwrap_or(&self.selected_range);
         self.markdown
             .rich
             .as_ref()
-            .is_some_and(|rich| rich.blocks.list_item_at(selection.start).is_some())
+            .is_some_and(|rich| list_item_holding(rich, self.text(), selection.start).is_some())
     }
 }
 
