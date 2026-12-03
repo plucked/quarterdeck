@@ -66,6 +66,8 @@
 //! - `hidden_branch_rules_storage.rs`: reads and writes of the hidden branch rules.
 //! - `folded_groups.rs`: `FoldedGroups` and `FoldedStack`, the sidebar groups the user folded.
 //! - `folded_groups_storage.rs`: reads and writes of the folded groups.
+//! - `pinned_pull_request.rs`: `PinnedPullRequest`, a pull request pinned to the queue's Pinned tab (user data).
+//! - `pinned_pull_requests_storage.rs`: reads and writes of the pinned pull requests, in pin order.
 //! - `stack_review_mode.rs`: `StackReviewMode`, one layer or combined layers.
 //! - `cached_stack.rs`: `CachedStack`, a stack with the tag of its response.
 //! - `stack_storage.rs`: reads and writes of cached stacks and their layers.
@@ -139,6 +141,8 @@ mod panel_visibility;
 mod panel_widths;
 mod panel_widths_storage;
 mod patch_fingerprint;
+mod pinned_pull_request;
+mod pinned_pull_requests_storage;
 mod publication_owner;
 mod pull_request_list_key;
 mod pull_request_storage;
@@ -198,6 +202,7 @@ pub use others_filter::{OthersFilter, RepositoryOthersFilter};
 pub use panel_visibility::PanelVisibility;
 pub use panel_widths::PanelWidths;
 pub use patch_fingerprint::PatchFingerprint;
+pub use pinned_pull_request::PinnedPullRequest;
 pub use pull_request_list_key::PullRequestListKey;
 pub use queue_tab::QueueTab;
 pub use review_layout_state::ReviewLayoutState;

@@ -868,6 +868,28 @@ const SCHEMA_MIGRATIONS: &[&str] = &[
     // The model the prompt filter runs with, kept like the other view choices; Sonnet to start.
     "ALTER TABLE review_layout ADD COLUMN prompt_filter_model TEXT NOT NULL
         DEFAULT 'sonnet' CHECK (prompt_filter_model IN ('haiku', 'sonnet', 'opus', 'fable'));",
+    r"
+    -- The pull requests pinned to the queue's Pinned tab, in pin order: user
+    -- data, never expired and kept when the cache is cleared, so no foreign key
+    -- to the cached rows (a pin whose row is gone is read again by repository
+    -- and number).
+    CREATE TABLE pinned_pull_requests (
+        pr_id       INTEGER PRIMARY KEY,
+        repo_owner  TEXT    NOT NULL,
+        repo_name   TEXT    NOT NULL,
+        number      INTEGER NOT NULL CHECK (number > 0),
+        position    INTEGER NOT NULL CHECK (position >= 0)
+    );
+
+    -- The queue's tab gains Pinned: the column is re-made with the wider CHECK, its value kept.
+    CREATE TEMP TABLE saved_queue_tab AS SELECT id, queue_tab FROM review_queue_view;
+    ALTER TABLE review_queue_view DROP COLUMN queue_tab;
+    ALTER TABLE review_queue_view ADD COLUMN queue_tab TEXT NOT NULL DEFAULT 'authored'
+        CHECK (queue_tab IN ('authored', 'review_requested', 'others', 'pinned'));
+    UPDATE review_queue_view SET queue_tab =
+        (SELECT queue_tab FROM saved_queue_tab WHERE saved_queue_tab.id = review_queue_view.id);
+    DROP TABLE saved_queue_tab;
+",
 ];
 
 /// Applies every migration newer than the database's `user_version`, each in
@@ -1050,6 +1072,49 @@ mod tests {
         connection
             .execute("UPDATE review_queue_view SET queue_tab = 'others'", [])
             .unwrap();
+    }
+
+    /// Widening the queue tab's CHECK for Pinned keeps the saved tab, and
+    /// the pins table starts empty.
+    #[test]
+    fn keeps_the_saved_tab_when_pinned_is_added() {
+        // Set up: a database at the version before Pinned, showing the Others tab.
+        let mut connection = Connection::open_in_memory().unwrap();
+        let before_pinned = SCHEMA_MIGRATIONS
+            .iter()
+            .position(|sql| sql.contains("'pinned'") && sql.contains("review_queue_view"))
+            .unwrap();
+        for sql in &SCHEMA_MIGRATIONS[..before_pinned] {
+            connection.execute_batch(sql).unwrap();
+        }
+        connection
+            .pragma_update(None, "user_version", i64::try_from(before_pinned).unwrap())
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO review_queue_view (id, detail_scroll_row, detail_scroll_row_offset, queue_tab)
+                 VALUES (1, 0, 0, 'others')",
+                [],
+            )
+            .unwrap();
+
+        // Act and expect: the tab survives, Pinned is now allowed, no pins yet.
+        apply_schema_migrations(&mut connection).unwrap();
+        let tab: String = connection
+            .query_row("SELECT queue_tab FROM review_queue_view", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(tab, "others");
+        connection
+            .execute("UPDATE review_queue_view SET queue_tab = 'pinned'", [])
+            .unwrap();
+        let pins: i64 = connection
+            .query_row("SELECT COUNT(*) FROM pinned_pull_requests", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(pins, 0);
     }
 
     /// A database migrated by a newer app is refused, and left as it is.

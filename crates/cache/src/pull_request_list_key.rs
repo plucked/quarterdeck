@@ -15,6 +15,10 @@ impl PullRequestListKey {
     /// Pull requests the viewer opened by number or link (any state, at
     /// most 20, newest first); being in a list keeps them from expiring.
     pub const OPENED: Self = Self("opened");
+    /// The pinned pull requests whose rows are cached (any state, at most
+    /// 20, in pin order); being in a list keeps them from expiring. The
+    /// pins themselves are user data (`pinned_pull_requests`).
+    pub const PINNED: Self = Self("pinned");
 
     /// The key as stored in SQLite.
     pub fn as_str(self) -> &'static str {
