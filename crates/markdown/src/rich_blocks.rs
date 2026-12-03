@@ -54,7 +54,15 @@ impl RichBlocks {
     }
 
     /// Works out the lazy continuation lines once every quote and item has been recorded.
+    ///
+    /// The editor's parse leaves tables out (its projection shows a table as written), so it
+    /// reads the row after a quoted table as a lazy line of a paragraph, while the Preview ends
+    /// the quote before that row. A text holding a `|` may hold a table, so its containers are
+    /// scanned again as the Preview reads them; without one both parses form the same blocks.
     pub(crate) fn finish(&mut self, source: &str) {
+        if source.contains('|') {
+            self.containers = BlockContainers::scan(source);
+        }
         self.lazy_lines = self.containers.lazy_lines(source);
     }
 

@@ -10,6 +10,8 @@
 //!   that lack their markers (lazy continuations).
 //! - `lazy_line.rs`: `LazyLine`, a lazy continuation line and the markers it carries.
 //! - `row_lead.rs`: `RowLead`, the block prefix the rich surface shows before a lazy line.
+//! - `github_parser_options.rs`: the parser extensions GitHub reads (tables, strikethrough,
+//!   task lists), shared by the Preview's parse and the container scan.
 //! - `fence_delimiters.rs`: emits matching fences when a code payload changes.
 //! - `markdown_fence.rs`: delimited code and suggestion payloads.
 //! - `block_format.rs`: editable Markdown block prefix kinds.
@@ -39,6 +41,7 @@ mod column_alignment;
 mod container_continuation;
 mod document_builder;
 mod fence_delimiters;
+mod github_parser_options;
 mod heading_level;
 mod html_text;
 mod inline_mark;

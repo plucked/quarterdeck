@@ -336,6 +336,29 @@ mod tests {
         }
     }
 
+    /// The row after a quoted table is outside the quote, in the editor as in the Preview: not
+    /// a lazy line and given no lead, while the table itself is projected as written.
+    #[test]
+    fn row_after_a_quoted_table_is_outside_the_quote() {
+        let source = "> | a | b |\n> |---|---|\n| c | d |";
+        let document = RichDocument::parse(source);
+        assert_eq!(document.blocks.lazy_lines(), []);
+        assert_eq!(document.row_leads(), []);
+        assert_eq!(document.text, "│ | a | b |\n│ |---|---|\n| c | d |");
+
+        // The Preview: a quote holding the table, then a paragraph.
+        let preview = crate::MarkdownDocument::parse(source, crate::SingleNewline::LineBreak);
+        assert!(
+            matches!(
+                preview.blocks(),
+                [crate::MarkdownBlock::BlockQuote(quoted), crate::MarkdownBlock::Paragraph(_)]
+                    if matches!(quoted.as_slice(), [crate::MarkdownBlock::Table(_)])
+            ),
+            "{:?}",
+            preview.blocks()
+        );
+    }
+
     #[test]
     fn renders_quote_prefixes_without_changing_literal_greater_than_signs() {
         let source = "> > first\n> > café\n>\n> ```\n> > literal\n> ```\n\n2 > 1";

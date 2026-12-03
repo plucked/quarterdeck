@@ -8,7 +8,8 @@
 | `single_newline` | `SingleNewline` (LineBreak / Space): what a soft line break in a paragraph becomes, chosen by each `MarkdownDocument::parse` caller |
 | `rich_document` | styled draft projection and source offsets for editing |
 | `rich_blocks` | parsed block delimiters and list item spans |
-| `block_containers` | quotes and list items from the parser's events; `lazy_lines`: rows inside them lacking a marker or the indentation they ask for (lazy continuations), in `RichBlocks::lazy_line` |
+| `block_containers` | quotes and list items from the parser's events; `lazy_lines`: rows inside them lacking a marker or the indentation they ask for (lazy continuations), in `RichBlocks::lazy_line`, found in one walk over the rows with a stack of the open containers; a text holding a `|` is scanned again with GitHub's tables on (`scan`), so a row after a quoted table is outside the quote as in the Preview, while the rich projection still parses without tables |
+| `github_parser_options` | `GITHUB_PARSER_OPTIONS` (tables, strikethrough, task lists): the Preview's parse and the container scan |
 | `lazy_line` | `LazyLine`: a lazy continuation row, how far the markers it carries reach, and the `opening` (its innermost block's first row up to the content) |
 | `row_lead` | `RowLead`: what Rich text shows before a lazy line without markers: the displayed range of its `opening` (`RichDocument::row_leads`, display offsets) |
 | `container_continuation` | quote markers and indentation for subsequent lines in a nested block |

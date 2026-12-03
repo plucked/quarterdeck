@@ -1,6 +1,7 @@
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
 
 use crate::bare_urls::find_bare_urls;
+use crate::github_parser_options::GITHUB_PARSER_OPTIONS;
 use crate::html_text::{is_line_break_tag, strip_html};
 use crate::{
     ColumnAlignment, HeadingLevel, InlineStyle, InlineText, ListItem, MarkdownBlock, MarkdownList,
@@ -139,8 +140,6 @@ impl DocumentBuilder {
     /// Parses `source` as GitHub-flavored Markdown (tables, strikethrough,
     /// task lists) into blocks, a single newline in a paragraph becoming `single_newline`.
     pub(crate) fn build(source: &str, single_newline: SingleNewline) -> Vec<MarkdownBlock> {
-        let options =
-            Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
         let mut builder = Self {
             containers: vec![Container::Root(Vec::new())],
             inline: None,
@@ -148,7 +147,7 @@ impl DocumentBuilder {
             html_block: None,
             single_newline,
         };
-        for event in Parser::new_ext(source, options) {
+        for event in Parser::new_ext(source, GITHUB_PARSER_OPTIONS) {
             builder.handle(event);
         }
 

@@ -1,8 +1,9 @@
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Tag};
+use pulldown_cmark::{Event, Parser, Tag};
 
 use crate::LazyLine;
+use crate::github_parser_options::GITHUB_PARSER_OPTIONS;
 
 /// Columns between tab stops, as `CommonMark` counts indentation.
 const TAB_STOP: usize = 4;
@@ -38,6 +39,17 @@ pub(crate) struct BlockContainers {
 }
 
 impl BlockContainers {
+    /// The quotes and list items of `source` as the Preview's parser reads them, with GitHub's
+    /// tables on: a table ends a quote or item at its first row without the container's
+    /// marker, where a paragraph would take that row in lazily.
+    pub(crate) fn scan(source: &str) -> Self {
+        let mut containers = Self::default();
+        for (event, range) in Parser::new_ext(source, GITHUB_PARSER_OPTIONS).into_offset_iter() {
+            containers.record(&event, &range, source);
+        }
+        containers
+    }
+
     /// Records a quote or list item that `event` opens; other events are ignored.
     pub(crate) fn record(&mut self, event: &Event<'_>, outer: &Range<usize>, source: &str) {
         let (kind, content_start) = match event {
@@ -233,18 +245,11 @@ fn column_after(prefix: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use pulldown_cmark::{Options, Parser};
-
     use super::*;
 
     /// The lazy lines of `source` as (line text, the markers it carries).
     fn lazy(source: &str) -> Vec<(&str, &str)> {
-        let mut containers = BlockContainers::default();
-        for (event, range) in Parser::new_ext(source, Options::ENABLE_TASKLISTS).into_offset_iter()
-        {
-            containers.record(&event, &range, source);
-        }
-        containers
+        BlockContainers::scan(source)
             .lazy_lines(source)
             .into_iter()
             .map(|line| {
@@ -268,6 +273,8 @@ mod tests {
         assert_eq!(lazy("- [ ] a\nb"), [("b", "")]);
         assert_eq!(lazy("10. a\n    b\n   c"), [("   c", "")]);
         assert_eq!(lazy("> a\nb\nc"), [("b", ""), ("c", "")]);
+        // Pipes without a delimiter row are a paragraph, which takes the row in lazily.
+        assert_eq!(lazy("> | a | b |\n| c | d |"), [("| c | d |", "")]);
     }
 
     /// Explicit continuations, blank lines and text after a block are not lazy.
@@ -285,6 +292,8 @@ mod tests {
             "1. a\n2. b",
             "> ```\n> code\n> ```\nafter",
             "a\nb",
+            "> | a | b |\n> |---|---|\n| c | d |",
+            "- | a |\n  |---|\n| c |",
         ] {
             assert_eq!(lazy(source), [], "{source:?}");
         }
