@@ -1,14 +1,22 @@
-use qd_github::{PullRequest, RepoRef};
+use qd_github::{GitHubError, PullRequest, RepoRef};
 
 use super::pinned_pull_request_source::PinnedPullRequestSource;
 use super::refresh_throttle::RefreshThrottle;
 use crate::distinct_repositories::distinct_repositories;
 
+/// HTTP statuses saying a pull request is not there for this token:
+/// deleted or transferred (404 also when access was lost), or gone for good.
+const NOT_FOUND: u16 = 404;
+const GONE: u16 = 410;
+
 /// What reading the pins again brought: the pull requests read (each with
 /// its branches, review and stack, the known ones kept where GraphQL said
-/// nothing), whether GitHub throttled, and the first failure.
+/// nothing), the pins GitHub answered 404 or 410 for, whether GitHub
+/// throttled, and the first failure.
 pub struct PinnedReading {
     pub pull_requests: Vec<PullRequest>,
+    /// The ids of the pins GitHub did not find (404 or 410).
+    pub not_found: Vec<u64>,
     pub throttle: RefreshThrottle,
     pub error: Option<String>,
 }
@@ -30,6 +38,7 @@ pub fn read_pinned(
 ) -> PinnedReading {
     let mut reading = PinnedReading {
         pull_requests: Vec::new(),
+        not_found: Vec::new(),
         throttle: RefreshThrottle::NotThrottled,
         error: None,
     };
@@ -40,6 +49,9 @@ pub fn read_pinned(
         match source.pull_request_by_number(&known.repo, known.number) {
             Ok(pull_request) => read.push((pull_request, known)),
             Err(error) => {
+                if is_not_found(&error) {
+                    reading.not_found.push(known.id);
+                }
                 reading.throttle = reading.throttle.or(RefreshThrottle::of(&error));
                 reading.error.get_or_insert_with(|| {
                     format!("{}#{}: {error:#}", known.repo.full_name(), known.number)
@@ -91,6 +103,19 @@ pub fn read_pinned(
         reading.pull_requests.push(pull_request);
     }
     reading
+}
+
+/// Whether `error` says GitHub does not have the pull request (404, 410):
+/// reading it again is unlikely to work. Anything else (network,
+/// throttling, a server error) may pass.
+fn is_not_found(error: &GitHubError) -> bool {
+    matches!(
+        error,
+        GitHubError::Api {
+            status: NOT_FOUND | GONE,
+            ..
+        }
+    )
 }
 
 #[cfg(test)]
@@ -241,5 +266,34 @@ mod tests {
         let reading = read_pinned(&github, &[known(4)]);
         assert_eq!(reading.pull_requests[0].branches, Some(branches("current")));
         assert!(reading.error.is_none());
+    }
+
+    /// A 404 or 410 marks that pin not found and the next ones are still
+    /// asked; a server error is a plain failure.
+    #[test]
+    fn a_404_or_410_marks_the_pin_not_found() {
+        let github = RecordedGitHub {
+            issue: |number| match number {
+                1 => Err(GitHubError::Api {
+                    status: 404,
+                    body: String::new(),
+                }),
+                2 => Err(GitHubError::Api {
+                    status: 410,
+                    body: String::new(),
+                }),
+                3 => Err(GitHubError::Api {
+                    status: 503,
+                    body: String::new(),
+                }),
+                _ => Ok(issue(number)),
+            },
+            branches: |_| Ok(()),
+            asked: RefCell::new(Vec::new()),
+        };
+        let reading = read_pinned(&github, &[known(1), known(2), known(3), known(4)]);
+        assert_eq!(*github.asked.borrow(), [1, 2, 3, 4]);
+        assert_eq!(reading.not_found, [1, 2]);
+        assert_eq!(reading.pull_requests.len(), 1);
     }
 }

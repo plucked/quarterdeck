@@ -329,10 +329,11 @@ fn a_pin_without_a_row_is_read_into_place(cx: &mut TestAppContext) {
     // The refresh's read of the pins brings it.
     let read = pull_request("gizmos", 5, "Fifth gadget", "feature-g");
     queue.update(&mut visual, |queue, cx| {
-        queue.pins_being_read = [5].into();
+        queue.pinned_read.awaited = [5].into();
         queue.apply_pinned_reading(
             PinnedReading {
                 pull_requests: vec![read],
+                not_found: Vec::new(),
                 throttle: RefreshThrottle::NotThrottled,
                 error: None,
             },

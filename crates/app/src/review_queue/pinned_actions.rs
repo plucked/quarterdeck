@@ -78,6 +78,8 @@ impl ReviewQueue {
             PinToggle::Pin | PinToggle::Unpin => {}
         }
         self.pin_notice = None;
+        // Pinned again (or let go), it is read again whatever GitHub answered before.
+        self.pinned_read.not_found.remove(&pull_request.id);
         self.show_changed_pins(cx);
     }
 
@@ -137,7 +139,7 @@ impl ReviewQueue {
     /// asks to wait or without a client) on the background executor; the
     /// answer lands in [`Self::apply_pinned_reading`]. A later refresh's
     /// read replaces one still running. The pins read are awaited
-    /// (`pins_being_read`) until it lands.
+    /// (`PinnedReadState::awaited`) until it lands.
     pub(super) fn reread_pins(&mut self, targets: Vec<PullRequest>, cx: &mut Context<Self>) {
         if targets.is_empty() {
             return;
@@ -145,8 +147,8 @@ impl ReviewQueue {
         let Ok(client) = self.services.github.clone() else {
             return;
         };
-        self.pins_being_read = targets.iter().map(|target| target.id).collect();
-        self.pinned_read_task = Some(cx.spawn(async move |queue, cx| {
+        self.pinned_read.awaited = targets.iter().map(|target| target.id).collect();
+        self.pinned_read.task = Some(cx.spawn(async move |queue, cx| {
             let reading = cx
                 .background_executor()
                 .spawn(async move { read_pinned(&client, &targets) })
@@ -165,18 +167,31 @@ impl ReviewQueue {
     /// the selection takes it by the same rule when it is that one; the
     /// pinned rows are cached by the same rule (`save_pinned`). A throttle
     /// holds the refresh schedule and moves the timed refresh armed
-    /// already; a failure keeps the last copy (stderr). A saved selection
+    /// already; a pin GitHub did not find (404, 410) is not read again this
+    /// session; a failure keeps the last copy (stderr). A saved selection
     /// that waited for the read (a pin not read yet) is then restored, or
     /// given up for the startup pick when the read did not bring it.
     pub(super) fn apply_pinned_reading(&mut self, reading: PinnedReading, cx: &mut Context<Self>) {
         // This read is over: nothing waits for it any more.
-        let awaited = std::mem::take(&mut self.pins_being_read);
+        let awaited = std::mem::take(&mut self.pinned_read.awaited);
         // GitHub asked to wait: the timed refresh armed already moves to the end of the hold.
         if let Some(wait) = reading.throttle.hold() {
             self.hold_refreshes_until(Instant::now() + wait, cx);
         }
         if let Some(error) = &reading.error {
             eprintln!("pinned pull requests: keeping the last known: {error}");
+        }
+
+        // The pins GitHub did not find are not read again this session; their rows say so.
+        let still_pinned_not_found: Vec<u64> = reading
+            .not_found
+            .iter()
+            .copied()
+            .filter(|id| awaited.contains(id) && self.fetched.find_pinned(*id).is_some())
+            .collect();
+        if !still_pinned_not_found.is_empty() {
+            self.pinned_read.not_found.extend(still_pinned_not_found);
+            cx.notify();
         }
 
         // The pinned copies no list holds take what was read, a known finish kept.

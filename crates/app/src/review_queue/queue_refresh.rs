@@ -210,7 +210,8 @@ impl ReviewQueue {
 
         // The pins no fetched list holds are read again (merged ones never),
         // before the saved selection is looked for: a pin not read yet waits for it.
-        let pins_to_read = PinnedReread::targets(access, outcome, &self.fetched);
+        let pins_to_read =
+            PinnedReread::targets(access, outcome, &self.fetched, &self.pinned_read.not_found);
         self.reread_pins(pins_to_read, cx);
 
         // The selection the outcome settles.

@@ -157,7 +157,7 @@ fn launch_waiting_for(
             detail_scroll: DetailScrollPosition::default(),
         });
         queue.startup_selection_pending = true;
-        queue.pins_being_read = pins_being_read.iter().copied().collect();
+        queue.pinned_read.awaited = pins_being_read.iter().copied().collect();
     });
     (queue, visual)
 }
@@ -172,6 +172,7 @@ fn read_lands(
         queue.apply_pinned_reading(
             PinnedReading {
                 pull_requests,
+                not_found: Vec::new(),
                 throttle: RefreshThrottle::NotThrottled,
                 error: None,
             },

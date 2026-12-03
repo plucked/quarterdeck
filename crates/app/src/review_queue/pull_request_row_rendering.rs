@@ -45,6 +45,9 @@ pub(super) struct RowMarks {
     pub has_brief: bool,
     /// Whether it is pinned (its pin button's look).
     pub pin: PinMark,
+    /// GitHub answered 404 or 410 when its pin was read this session: a
+    /// quiet "Not found" says so, as its pin is not read again.
+    pub is_pin_not_found: bool,
 }
 
 /// Where a pull request stands, as its sidebar row shows it.
@@ -173,7 +176,10 @@ pub(super) fn render_pull_request_row(
                                 .map(|review| ReviewVerdictBadge::new(Some(tab), review)),
                         )
                         .children(state.pill())
-                        .when(marks.has_brief, |meta| meta.child(render_brief_mark())),
+                        .when(marks.has_brief, |meta| meta.child(render_brief_mark()))
+                        .when(marks.is_pin_not_found, |meta| {
+                            meta.child(render_not_found_mark(pull_request.id, number))
+                        }),
                 )
                 .children(pull_request.branches.as_ref().map(render_branches)),
         )
@@ -214,6 +220,23 @@ fn render_reference(pull_request: &PullRequest, label: RowRepositoryLabel) -> im
                 .flex_none()
                 .child(render_meta(format!("#{number} ·"))),
         )
+}
+
+/// The quiet mark on a pinned row GitHub answered 404 or 410 for this
+/// session (the repository deleted, access lost): its pin keeps the last
+/// copy and is not read again until a refresh by hand or a new pin, as
+/// the tooltip says.
+fn render_not_found_mark(id: u64, number: u64) -> impl IntoElement {
+    div()
+        .id(("pin-not-found", id))
+        .debug_selector(move || format!("queue-pin-not-found-{number}"))
+        .flex_none()
+        .text_xs()
+        .text_color(theme::subtle())
+        .tooltip(TextTooltip::builder(
+            "GitHub did not find it: read again after ⌘R or a new pin",
+        ))
+        .child("Not found")
 }
 
 /// The × of an opened row: takes it out of the Opened group, without

@@ -53,7 +53,7 @@ impl ReviewQueue {
         cx: &mut Context<Self>,
     ) {
         // A read of the pins asked before this finish must not bring the old state back.
-        self.pins_being_read.remove(&id);
+        self.pinned_read.awaited.remove(&id);
         // Every copy in memory, by id; the opened and pinned lists are saved when they hold one.
         let copies = self.fetched.mark_finished(id, state, finished_at);
         self.lists.mark_finished(id, state, finished_at);
@@ -85,8 +85,11 @@ impl ReviewQueue {
         cx.notify();
     }
 
-    /// Handles the Refresh action (cmd-r, View menu).
+    /// Handles the Refresh action (cmd-r, View menu): a refresh by hand,
+    /// which also reads again the pins GitHub did not find this session.
     pub(super) fn on_refresh(&mut self, _: &Refresh, _: &mut Window, cx: &mut Context<Self>) {
+        self.pinned_read.not_found.clear();
+        cx.notify();
         self.refresh(cx);
     }
 

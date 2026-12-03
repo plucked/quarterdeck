@@ -149,7 +149,7 @@ impl ReviewQueue {
             &self.lists,
             pending.pull_request_id,
             phase,
-            &self.pins_being_read,
+            &self.pinned_read.awaited,
         );
         // Only one in no list at launch is read from the cache (a stack layer opened from the map).
         let cached_alone = matches!(lookup, SavedSelectionLookup::CachedAlone)

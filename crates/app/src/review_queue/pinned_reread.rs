@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use qd_github::{PullRequest, PullRequestState};
 
 use super::github_access::GitHubAccess;
@@ -12,6 +14,11 @@ pub enum PinnedReread {
     FromList,
     /// Merged: a merge is final, so nothing is asked.
     Final,
+    /// GitHub answered 404 or 410 for it this session (the repository
+    /// deleted, access lost): asking again is unlikely to work, so it is
+    /// not read until a refresh by hand (cmd-r) or a new pin; its row says
+    /// so.
+    NotFound,
     /// In no list and not merged (open, closed, or a placeholder whose row
     /// went): read again, 1 core request, plus its repository's share of
     /// one GraphQL branch lookup.
@@ -19,24 +26,29 @@ pub enum PinnedReread {
 }
 
 impl PinnedReread {
-    /// Decides for `pinned`, given what the refresh fetched.
-    pub fn of(pinned: &PullRequest, fetched: &QueueLists) -> Self {
-        match (fetched.find_by_id(pinned.id), pinned.state) {
-            (Some(_), _) => Self::FromList,
-            (None, PullRequestState::Merged) => Self::Final,
-            (None, PullRequestState::Open | PullRequestState::Closed) => Self::Read,
+    /// Decides for `pinned`, given what the refresh fetched and the pins
+    /// GitHub did not find this session (`not_found`).
+    pub fn of(pinned: &PullRequest, fetched: &QueueLists, not_found: &HashSet<u64>) -> Self {
+        let is_not_found = not_found.contains(&pinned.id);
+        match (fetched.find_by_id(pinned.id), pinned.state, is_not_found) {
+            (Some(_), _, _) => Self::FromList,
+            (None, PullRequestState::Merged, _) => Self::Final,
+            (None, PullRequestState::Open | PullRequestState::Closed, true) => Self::NotFound,
+            (None, PullRequestState::Open | PullRequestState::Closed, false) => Self::Read,
         }
     }
 
     /// The pinned pull requests a refresh that ended with `outcome` reads
     /// again, in pin order: nothing after a failed refresh, while GitHub
     /// asks to wait or without a client; else those [`Self::of`] says to
-    /// read. The pin cap bounds them to 20 core requests and one GraphQL
-    /// request per repository among them.
+    /// read (none GitHub did not find this session, `not_found`). The pin
+    /// cap bounds them to 20 core requests and one GraphQL request per
+    /// repository among them.
     pub fn targets(
         access: GitHubAccess,
         outcome: RefreshOutcome,
         fetched: &QueueLists,
+        not_found: &HashSet<u64>,
     ) -> Vec<PullRequest> {
         match (access, outcome) {
             (GitHubAccess::Throttled | GitHubAccess::CachedOnly, _)
@@ -44,7 +56,7 @@ impl PinnedReread {
             (GitHubAccess::Client, RefreshOutcome::Succeeded) => fetched
                 .pinned
                 .iter()
-                .filter(|pinned| Self::of(pinned, fetched) == Self::Read)
+                .filter(|pinned| Self::of(pinned, fetched, not_found) == Self::Read)
                 .cloned()
                 .collect(),
         }
@@ -107,7 +119,7 @@ mod tests {
         let decisions: Vec<PinnedReread> = fetched
             .pinned
             .iter()
-            .map(|pinned| PinnedReread::of(pinned, &fetched))
+            .map(|pinned| PinnedReread::of(pinned, &fetched, &HashSet::new()))
             .collect();
         assert_eq!(
             decisions,
@@ -119,11 +131,15 @@ mod tests {
                 PinnedReread::FromList,
             ]
         );
-        let ids: Vec<u64> =
-            PinnedReread::targets(GitHubAccess::Client, RefreshOutcome::Succeeded, &fetched)
-                .iter()
-                .map(|target| target.id)
-                .collect();
+        let ids: Vec<u64> = PinnedReread::targets(
+            GitHubAccess::Client,
+            RefreshOutcome::Succeeded,
+            &fetched,
+            &HashSet::new(),
+        )
+        .iter()
+        .map(|target| target.id)
+        .collect();
         assert_eq!(ids, [3, 4]);
     }
 
@@ -138,9 +154,43 @@ mod tests {
             (GitHubAccess::Client, RefreshOutcome::Failed),
         ] {
             assert_eq!(
-                PinnedReread::targets(access, outcome, &fetched),
+                PinnedReread::targets(access, outcome, &fetched, &HashSet::new()),
                 Vec::<PullRequest>::new()
             );
         }
+    }
+
+    /// A pin GitHub did not find this session is not read again, unless a
+    /// list holds it (its copy is free) or it is merged anyway; the others
+    /// still are.
+    #[test]
+    fn a_pin_not_found_is_not_read_again() {
+        let fetched = fetched();
+        let not_found: HashSet<u64> = [1, 2, 3].into();
+        let decisions: Vec<PinnedReread> = fetched
+            .pinned
+            .iter()
+            .map(|pinned| PinnedReread::of(pinned, &fetched, &not_found))
+            .collect();
+        assert_eq!(
+            decisions,
+            [
+                PinnedReread::FromList,
+                PinnedReread::Final,
+                PinnedReread::NotFound,
+                PinnedReread::Read,
+                PinnedReread::FromList,
+            ]
+        );
+        let ids: Vec<u64> = PinnedReread::targets(
+            GitHubAccess::Client,
+            RefreshOutcome::Succeeded,
+            &fetched,
+            &not_found,
+        )
+        .iter()
+        .map(|target| target.id)
+        .collect();
+        assert_eq!(ids, [4]);
     }
 }

@@ -1,11 +1,15 @@
 use std::time::{Duration, Instant};
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use qd_cache::PinnedPullRequest;
 use qd_github::{PullRequest, PullRequestState};
 
 use super::queue_window::{QueueSetup, click, mine, queue_window_from, selection, third_gadget};
 use crate::review_queue::ReviewQueue;
+use crate::review_queue::github_access::GitHubAccess;
+use crate::review_queue::pinned_reread::PinnedReread;
 use crate::review_queue::read_pinned::PinnedReading;
+use crate::review_queue::refresh_outcome::RefreshOutcome;
 use crate::review_queue::refresh_status::RefreshStatus;
 use crate::review_queue::refresh_throttle::RefreshThrottle;
 use crate::review_queue::selection_origin::SelectionOrigin;
@@ -54,6 +58,7 @@ fn read_at(updated_at: &str) -> PullRequest {
 fn reading(pull_requests: Vec<PullRequest>) -> PinnedReading {
     PinnedReading {
         pull_requests,
+        not_found: Vec::new(),
         throttle: RefreshThrottle::NotThrottled,
         error: None,
     }
@@ -88,7 +93,7 @@ fn a_read_landing_after_a_merge_here_keeps_it_merged(cx: &mut TestAppContext) {
 
     // The read of #9 is in flight when the merge finishes; then its open answer lands.
     queue.update(&mut visual, |queue, cx| {
-        queue.pins_being_read = [9].into();
+        queue.pinned_read.awaited = [9].into();
         queue.on_pull_request_finished(9, PullRequestState::Merged, FINISHED_AT, cx);
     });
     visual.run_until_parked();
@@ -124,7 +129,7 @@ fn a_lagging_read_keeps_a_close_here_until_a_newer_reopen(cx: &mut TestAppContex
 
     // The next refresh reads it; GitHub's answer still has it open, from before the close.
     queue.update(&mut visual, |queue, cx| {
-        queue.pins_being_read = [9].into();
+        queue.pinned_read.awaited = [9].into();
         queue.apply_pinned_reading(reading(vec![read_at(BEFORE_FINISH)]), cx);
     });
     visual.run_until_parked();
@@ -135,7 +140,7 @@ fn a_lagging_read_keeps_a_close_here_until_a_newer_reopen(cx: &mut TestAppContex
 
     // Reopened on GitHub later: the newer copy is taken.
     queue.update(&mut visual, |queue, cx| {
-        queue.pins_being_read = [9].into();
+        queue.pinned_read.awaited = [9].into();
         queue.apply_pinned_reading(reading(vec![read_at(AFTER_FINISH)]), cx);
     });
     visual.run_until_parked();
@@ -174,7 +179,7 @@ fn a_throttled_read_of_the_pins_moves_the_timed_refresh(cx: &mut TestAppContext)
         queue.refresh_status = RefreshStatus::Idle;
         queue.refresh_schedule.record_finished(Instant::now());
         queue.schedule_next_refresh(cx);
-        queue.pins_being_read = [9].into();
+        queue.pinned_read.awaited = [9].into();
     });
 
     // GitHub throttles the read, asking for 30 minutes.
@@ -182,6 +187,7 @@ fn a_throttled_read_of_the_pins_moves_the_timed_refresh(cx: &mut TestAppContext)
         queue.apply_pinned_reading(
             PinnedReading {
                 pull_requests: Vec::new(),
+                not_found: Vec::new(),
                 throttle: RefreshThrottle::Throttled {
                     named_wait: Some(Duration::from_mins(30)),
                 },
@@ -198,4 +204,79 @@ fn a_throttled_read_of_the_pins_moves_the_timed_refresh(cx: &mut TestAppContext)
     visual.executor().advance_clock(Duration::from_mins(25));
     visual.run_until_parked();
     assert!(has_refreshed(&queue, &mut visual));
+}
+
+/// The ids of the pins a successful refresh with a client would read now.
+fn pins_to_read(queue: &Entity<ReviewQueue>, visual: &mut VisualTestContext) -> Vec<u64> {
+    queue.read_with(visual, |queue, _| {
+        PinnedReread::targets(
+            GitHubAccess::Client,
+            RefreshOutcome::Succeeded,
+            &queue.fetched,
+            &queue.pinned_read.not_found,
+        )
+        .iter()
+        .map(|target| target.id)
+        .collect()
+    })
+}
+
+/// Pins GitHub answers 404 or 410 for are no longer read and say so on
+/// their rows (a quiet mark on one with data, "Not found on GitHub" in
+/// place of when a placeholder is read); a refresh by hand (cmd-r) reads
+/// them again.
+#[gpui::test]
+fn a_pin_github_does_not_find_stops_being_read(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let lost = PinnedPullRequest {
+        id: 5,
+        repo: third_gadget().repo,
+        number: 5,
+    };
+    let (queue, _, mut visual) = queue_window_from(
+        cx,
+        directory.path(),
+        &QueueSetup {
+            authored: &mine(),
+            pinned: &[third_gadget()],
+            pins_without_rows: &[lost],
+            ..QueueSetup::default()
+        },
+    );
+    visual.simulate_keystrokes("cmd-4");
+    visual.run_until_parked();
+    assert_eq!(pins_to_read(&queue, &mut visual), [9, 5]);
+    assert!(
+        visual
+            .debug_bounds("queue-pin-note-5 Read again at the next refresh")
+            .is_some()
+    );
+
+    // The read of both answers 404 / 410.
+    queue.update(&mut visual, |queue, cx| {
+        queue.pinned_read.awaited = [9, 5].into();
+        queue.apply_pinned_reading(
+            PinnedReading {
+                pull_requests: Vec::new(),
+                not_found: vec![9, 5],
+                throttle: RefreshThrottle::NotThrottled,
+                error: Some("octo/gizmos#9: GitHub API returned 404".into()),
+            },
+            cx,
+        );
+    });
+    visual.run_until_parked();
+    assert_eq!(pins_to_read(&queue, &mut visual), Vec::<u64>::new());
+    assert!(visual.debug_bounds("queue-pin-not-found-9").is_some());
+    assert!(
+        visual
+            .debug_bounds("queue-pin-note-5 Not found on GitHub")
+            .is_some()
+    );
+
+    // A refresh by hand reads them again; the rows no longer say so.
+    visual.simulate_keystrokes("cmd-r");
+    visual.run_until_parked();
+    assert_eq!(pins_to_read(&queue, &mut visual), [9, 5]);
+    assert!(visual.debug_bounds("queue-pin-not-found-9").is_none());
 }

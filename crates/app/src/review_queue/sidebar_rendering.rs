@@ -210,7 +210,12 @@ impl ReviewQueue {
                 if self.tab() == QueueTab::Pinned
                     && self.lists().is_pin_placeholder(pull_request.id)
                 {
-                    return Some(Self::render_pin_placeholder_row(pull_request, cx));
+                    let is_not_found = self.pinned_read.not_found.contains(&pull_request.id);
+                    return Some(Self::render_pin_placeholder_row(
+                        pull_request,
+                        is_not_found,
+                        cx,
+                    ));
                 }
                 render_pull_request_row(
                     self.tab(),
@@ -341,6 +346,7 @@ impl ReviewQueue {
             is_selected: selected_id == Some(pull_request.id),
             has_brief: self.has_brief(&pull_request.repo, pull_request.number),
             pin: PinMark::of(self.lists().find_pinned(pull_request.id)),
+            is_pin_not_found: self.pinned_read.not_found.contains(&pull_request.id),
         }
     }
 }

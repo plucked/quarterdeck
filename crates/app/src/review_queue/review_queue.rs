@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Instant;
 
 use gpui::{
@@ -18,6 +18,7 @@ use super::hidden_branches::without_hidden_branches;
 use super::layer_opening::OpeningLayer;
 use super::open_target::OpenTarget;
 use super::others_tab::OthersTab;
+use super::pinned_read_state::PinnedReadState;
 use super::pull_request_opening::OpeningPullRequest;
 use super::queue_lists::QueueLists;
 use super::queue_row::QueueRow;
@@ -153,12 +154,9 @@ pub struct ReviewQueue {
     pub(super) opened_write_task: Option<Task<()>>,
     /// The last write of the pinned rows to the cache (each waits for the one before).
     pub(super) pinned_write_task: Option<Task<()>>,
-    /// The read of the pins no list holds, after a refresh.
-    pub(super) pinned_read_task: Option<Task<()>>,
-    /// The ids of the pins that read asks for, until it lands; a merge or
-    /// close done here meanwhile takes its id out, so the older answer is
-    /// not taken.
-    pub(super) pins_being_read: HashSet<u64>,
+    /// The read of the pins no list holds, after a refresh: its task, the
+    /// pins it awaits, the pins GitHub did not find.
+    pub(super) pinned_read: PinnedReadState,
     /// Why the last pin was refused (the cap), until the pins change or
     /// another pull request is selected.
     pub(super) pin_notice: Option<SharedString>,
@@ -284,8 +282,7 @@ impl ReviewQueue {
             opened_row_clicks: 0,
             opened_write_task: None,
             pinned_write_task: None,
-            pinned_read_task: None,
-            pins_being_read: HashSet::new(),
+            pinned_read: PinnedReadState::default(),
             pin_notice: None,
             collapsed: CollapsedGroups::from_saved(saved.folded_groups),
             search_collapsed: CollapsedGroups::default(),
