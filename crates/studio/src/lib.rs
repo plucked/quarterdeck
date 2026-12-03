@@ -85,7 +85,7 @@
 //! - `text_tail.rs`: `tail`, the end of a tool's error output for an error message.
 //! - `output_lines.rs`: `OutputLines`, a child process's output as lines read on a thread, so waits notice a cancel.
 //! - `stop_child.rs`: `stop_child`, `SIGTERM`, a grace period, then `SIGKILL`.
-//! - `new_process_folder.rs`: `new_process_folder`, a folder named after this process and the time.
+//! - `new_process_folder.rs`: `new_process_folder`, a new folder of its own named after this process, the time and a per-process count.
 //! - `claude_event.rs`: one line of that stream.
 //! - `agent_progress.rs`: `AgentProgress`, how far a run has come.
 //! - `agent_answer.rs`: `AgentAnswer`, a finished run's output, cost and session.

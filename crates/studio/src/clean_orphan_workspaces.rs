@@ -13,7 +13,7 @@ pub fn clean_orphan_workspaces(root: &Path) -> usize {
 }
 
 /// Removes the prompt filter run folders
-/// (`$TMPDIR/quarterdeck-filter-<pid>-<nanos>/`) whose app process is gone:
+/// (`$TMPDIR/quarterdeck-filter-<pid>-<nanos>-<n>/`) whose app process is gone:
 /// a quit or crash during a run skips the run's own removal. A live
 /// process's folders, this app's runs included, are left alone. Returns how
 /// many were removed.
@@ -21,15 +21,16 @@ pub fn clean_orphan_filter_folders() -> usize {
     remove_orphan_folders(&filter_folder_parent(), FILTER_FOLDER_PREFIX)
 }
 
-/// Removes the folders under `root` named `<prefix><pid>-<time>` whose
-/// process `pid` is not running; anything else there is left alone.
+/// Removes the folders under `root` named `<prefix><pid>-…` (as
+/// `new_process_folder` names them) whose process `pid` is not running;
+/// anything else there is left alone.
 fn remove_orphan_folders(root: &Path, prefix: &str) -> usize {
     let Ok(entries) = std::fs::read_dir(root) else {
         return 0;
     };
     let mut removed = 0;
     for entry in entries.flatten() {
-        // Only folders named `<prefix><pid>-<time>` are ours.
+        // Only folders named `<prefix><pid>-…` are ours.
         let name = entry.file_name();
         let Some(pid) = name
             .to_str()
@@ -61,19 +62,21 @@ fn is_process_running(pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::new_process_folder::new_process_folder;
 
     /// A filter folder whose process is gone is removed; this process's
-    /// folder, a review workspace and other folders are left alone.
+    /// folder (named by `new_process_folder`), a review workspace and other
+    /// folders are left alone.
     #[test]
     fn sweeps_orphan_filter_folders_only() {
         // Set up: as the system's temporary folder would hold them.
         let root = tempfile::tempdir().unwrap();
         // Process ids this high are not handed out on macOS (the limit is 99999).
-        let orphan = root.path().join(format!("{FILTER_FOLDER_PREFIX}999999-1"));
-        let live = root
+        let orphan = root
             .path()
-            .join(format!("{FILTER_FOLDER_PREFIX}{}-1", std::process::id()));
-        let workspace = root.path().join(format!("{WORKSPACE_PREFIX}999999-1"));
+            .join(format!("{FILTER_FOLDER_PREFIX}999999-1-0"));
+        let live = new_process_folder(root.path(), FILTER_FOLDER_PREFIX).unwrap();
+        let workspace = root.path().join(format!("{WORKSPACE_PREFIX}999999-1-0"));
         let other = root.path().join("quarterdeck-filter-notes");
         for folder in [&orphan, &live, &workspace, &other] {
             std::fs::create_dir_all(folder.join("diffs")).unwrap();
