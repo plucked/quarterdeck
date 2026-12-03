@@ -2,7 +2,6 @@ use gpui::{Context, Task, Window};
 use qd_github::{GitHubClient, PullRequest};
 
 use super::ReviewQueue;
-use super::cache_read_copy::cache_read_copy;
 use super::listed_copy::listed_copy;
 use super::open_target::OpenTarget;
 use super::opening_plan::OpeningPlan;
@@ -156,7 +155,7 @@ impl ReviewQueue {
 /// Fetches pull request `target` (open, closed or merged) with its
 /// branches, viewer review and stack membership, and caches it so its
 /// files can be stored and a relaunch can show it again, by the rule of
-/// [`cache_read_copy`] (a merge or close recorded on its cached row while
+/// [`SharedCache::cache_pull_request_read`] (a merge or close recorded on its cached row while
 /// the fetch ran is kept). An issue's number is refused
 /// (`GitHubError::NotAPullRequest`).
 ///
@@ -170,5 +169,5 @@ fn fetch_opened(
     let mut pull_request = client.pull_request_by_number(&target.repo, target.number)?;
     let repo = pull_request.repo.clone();
     client.fill_missing_branches(&repo, std::slice::from_mut(&mut pull_request))?;
-    cache_read_copy(cache, pull_request)
+    cache.cache_pull_request_read(pull_request)
 }
