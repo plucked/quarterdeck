@@ -1,5 +1,6 @@
-use qd_github::{GitHubClient, PullRequest, RepoRef};
+use qd_github::{PullRequest, RepoRef};
 
+use super::pinned_pull_request_source::PinnedPullRequestSource;
 use super::refresh_throttle::RefreshThrottle;
 use crate::distinct_repositories::distinct_repositories;
 
@@ -13,7 +14,7 @@ pub struct PinnedReading {
 }
 
 /// Reads `targets` (pinned pull requests no fetched list holds, as known)
-/// again: each by repository and number (the issue, 1 core request), then
+/// again from `source` (GitHub): each by repository and number (the issue, 1 core request), then
 /// the branches, viewer review and stack of those read, one GraphQL
 /// request per repository. A failed read keeps nothing of that pin (its
 /// last copy stays); once GitHub refuses requests the rest are not asked.
@@ -23,7 +24,10 @@ pub struct PinnedReading {
 /// pinned list, whose write never undoes a known merge or close).
 ///
 /// Blocking: runs on the background executor.
-pub fn read_pinned(client: &GitHubClient, targets: &[PullRequest]) -> PinnedReading {
+pub fn read_pinned(
+    source: &impl PinnedPullRequestSource,
+    targets: &[PullRequest],
+) -> PinnedReading {
     let mut reading = PinnedReading {
         pull_requests: Vec::new(),
         throttle: RefreshThrottle::NotThrottled,
@@ -33,7 +37,7 @@ pub fn read_pinned(client: &GitHubClient, targets: &[PullRequest]) -> PinnedRead
     // Each pin's issue, until GitHub asks to wait.
     let mut read: Vec<(PullRequest, &PullRequest)> = Vec::new();
     for known in targets {
-        match client.pull_request_by_number(&known.repo, known.number) {
+        match source.pull_request_by_number(&known.repo, known.number) {
             Ok(pull_request) => read.push((pull_request, known)),
             Err(error) => {
                 reading.throttle = reading.throttle.or(RefreshThrottle::of(&error));
@@ -60,7 +64,7 @@ pub fn read_pinned(client: &GitHubClient, targets: &[PullRequest]) -> PinnedRead
             .map(|(pull_request, _)| pull_request.clone())
             .collect();
         if reading.throttle == RefreshThrottle::NotThrottled
-            && let Err(error) = client.fill_missing_branches(&repo, &mut of_repo)
+            && let Err(error) = source.fill_missing_branches(&repo, &mut of_repo)
         {
             reading.throttle = reading.throttle.or(RefreshThrottle::of(&error));
             reading
@@ -87,4 +91,155 @@ pub fn read_pinned(client: &GitHubClient, targets: &[PullRequest]) -> PinnedRead
         reading.pull_requests.push(pull_request);
     }
     reading
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::time::Duration;
+
+    use qd_github::{GitHubError, PullRequestBranches, PullRequestState, User};
+
+    use super::*;
+
+    /// A GitHub that answers each issue with `issue`, each branch lookup
+    /// with `branches`, and remembers the numbers asked.
+    struct RecordedGitHub {
+        issue: fn(u64) -> Result<PullRequest, GitHubError>,
+        branches: fn(&mut [PullRequest]) -> Result<(), GitHubError>,
+        asked: RefCell<Vec<u64>>,
+    }
+
+    impl PinnedPullRequestSource for RecordedGitHub {
+        fn pull_request_by_number(
+            &self,
+            _: &RepoRef,
+            number: u64,
+        ) -> Result<PullRequest, GitHubError> {
+            self.asked.borrow_mut().push(number);
+            (self.issue)(number)
+        }
+
+        fn fill_missing_branches(
+            &self,
+            _: &RepoRef,
+            pull_requests: &mut [PullRequest],
+        ) -> Result<(), GitHubError> {
+            (self.branches)(pull_requests)
+        }
+    }
+
+    /// Pull request `number` of octo/widgets, open, its branches unknown
+    /// (as the issues API answers).
+    fn issue(number: u64) -> PullRequest {
+        PullRequest {
+            id: number,
+            number,
+            repo: RepoRef {
+                owner: "octo".into(),
+                name: "widgets".into(),
+            },
+            title: format!("Gadget {number}"),
+            body: None,
+            author: User {
+                login: "ana".into(),
+                avatar_url: String::new(),
+            },
+            html_url: String::new(),
+            draft: false,
+            state: PullRequestState::Open,
+            created_at: String::new(),
+            updated_at: String::new(),
+            labels: Vec::new(),
+            stack: None,
+            branches: None,
+            viewer_review: None,
+        }
+    }
+
+    /// Branches from `head` into `main`.
+    fn branches(head: &str) -> PullRequestBranches {
+        PullRequestBranches {
+            head_ref: head.into(),
+            base_ref: "main".into(),
+            head_repository: Some("octo/widgets".into()),
+            default_branch: Some("main".into()),
+            revision: None,
+        }
+    }
+
+    /// Pull request `number` as the queue knows it: with branches `known-{number}`.
+    fn known(number: u64) -> PullRequest {
+        let mut known = issue(number);
+        known.branches = Some(branches(&format!("known-{number}")));
+        known
+    }
+
+    /// Once GitHub asks to wait, the pins after it are not asked and no
+    /// branch lookup runs; the reading holds the schedule as long as
+    /// GitHub named, and what was read keeps its known branches.
+    #[test]
+    fn stops_at_a_throttle_and_holds_for_its_wait() {
+        let github = RecordedGitHub {
+            issue: |number| match number {
+                2 => Err(GitHubError::SlowDown {
+                    retry_after_seconds: Some(30),
+                }),
+                _ => Ok(issue(number)),
+            },
+            branches: |_| panic!("no branch lookup once throttled"),
+            asked: RefCell::new(Vec::new()),
+        };
+        let reading = read_pinned(&github, &[known(1), known(2), known(3)]);
+        assert_eq!(*github.asked.borrow(), [1, 2]);
+        assert_eq!(reading.throttle.hold(), Some(Duration::from_secs(30)));
+        assert_eq!(reading.pull_requests.len(), 1);
+        assert_eq!(reading.pull_requests[0].branches, Some(branches("known-1")));
+        assert!(reading.error.unwrap().starts_with("octo/widgets#2: "));
+    }
+
+    /// A failed branch lookup keeps the branches known before; a failed
+    /// read of one pin (not a throttle) still asks the next.
+    #[test]
+    fn a_failed_branch_lookup_keeps_the_known_branches() {
+        let github = RecordedGitHub {
+            issue: |number| match number {
+                1 => Err(GitHubError::Api {
+                    status: 502,
+                    body: String::new(),
+                }),
+                _ => Ok(issue(number)),
+            },
+            branches: |_| {
+                Err(GitHubError::Api {
+                    status: 500,
+                    body: String::new(),
+                })
+            },
+            asked: RefCell::new(Vec::new()),
+        };
+        let reading = read_pinned(&github, &[known(1), known(2)]);
+        assert_eq!(*github.asked.borrow(), [1, 2]);
+        assert_eq!(reading.throttle, RefreshThrottle::NotThrottled);
+        assert_eq!(reading.pull_requests.len(), 1);
+        assert_eq!(reading.pull_requests[0].branches, Some(branches("known-2")));
+    }
+
+    /// A successful lookup's branches replace the known ones.
+    #[test]
+    fn a_branch_lookup_brings_the_current_branches() {
+        let github = RecordedGitHub {
+            issue: |number| Ok(issue(number)),
+            branches: |pull_requests| {
+                for pull_request in pull_requests {
+                    pull_request.branches = Some(branches("current"));
+                }
+                Ok(())
+            },
+            asked: RefCell::new(Vec::new()),
+        };
+        let reading = read_pinned(&github, &[known(4)]);
+        assert_eq!(reading.pull_requests[0].branches, Some(branches("current")));
+        assert!(reading.error.is_none());
+    }
 }

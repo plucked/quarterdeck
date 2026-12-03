@@ -77,6 +77,7 @@
 //! - `pin_toggle.rs`: `PinToggle`, what pinning or unpinning does (pin, unpin, refused at the cap of 20).
 //! - `pin_placeholder.rs`: `pin_placeholder`, the stand-in for a pin whose cached row is gone.
 //! - `pinned_reread.rs`: `PinnedReread`, which pins a refresh reads again (in no list, not merged; nothing while throttled).
+//! - `pinned_pull_request_source.rs`: `PinnedPullRequestSource`, where reading the pins asks (GitHub; recorded answers in tests).
 //! - `read_pinned.rs`: `read_pinned`, the blocking read of those pins and their branches, and `PinnedReading`, what it brought.
 //! - `pinned_actions.rs`: pinning and unpinning (a row's pin, `p`), saving the pins, the pins' read after a refresh.
 //! - `pin_button.rs`: a row's pin button and `PinMark`, whether its pull request is pinned.
@@ -120,6 +121,7 @@ mod pin_button;
 mod pin_placeholder;
 mod pin_toggle;
 mod pinned_actions;
+mod pinned_pull_request_source;
 mod pinned_pull_requests;
 mod pinned_reread;
 mod pinned_tab_rendering;
