@@ -424,6 +424,29 @@ impl AddReviewData {
     }
 }
 
+/// The answer of [`ADD_THREAD_MUTATION`].
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AddThreadData {
+    add_pull_request_review_thread: Option<ThreadPayload>,
+}
+
+#[derive(Deserialize)]
+struct ThreadPayload {
+    thread: Option<IdNode>,
+}
+
+impl AddThreadData {
+    /// Whether GitHub created the conversation. For a line outside every
+    /// hunk it answers `{"thread": null}` without any error, having created
+    /// nothing, so an answer without a conversation is a refusal.
+    pub fn has_thread(&self) -> bool {
+        self.add_pull_request_review_thread
+            .as_ref()
+            .is_some_and(|payload| payload.thread.is_some())
+    }
+}
+
 /// Any mutation answer whose content is not read.
 #[derive(Deserialize)]
 pub(crate) struct IgnoredData {}
@@ -452,6 +475,24 @@ mod tests {
         assert!(decode(r#"{"data":{"node":null}}"#).is_err());
         assert!(decode(r#"{"data":{"node":{}}}"#).is_err());
         assert!(PENDING_REVIEW_QUERY.contains("reviews(states: PENDING, first: 1)"));
+    }
+
+    /// GitHub's silent refusal of a line outside every hunk (recorded
+    /// 2026-12-03): `thread: null` and no `errors`, which decodes fine and
+    /// must still read as no conversation; a created one reads as one.
+    #[test]
+    fn a_thread_answer_without_a_thread_is_none() {
+        let decode = |json: &str| {
+            let response: GraphQlResponse<AddThreadData> = GraphQlResponse::parse(json).unwrap();
+            response.into_data().unwrap().has_thread()
+        };
+        assert!(!decode(
+            r#"{"data":{"addPullRequestReviewThread":{"thread":null}}}"#
+        ));
+        assert!(!decode(r#"{"data":{"addPullRequestReviewThread":null}}"#));
+        assert!(decode(
+            r#"{"data":{"addPullRequestReviewThread":{"thread":{"id":"T_1"}}}}"#
+        ));
     }
 
     /// A file conversation, as GitHub reads one back (recorded 2026-12-03,

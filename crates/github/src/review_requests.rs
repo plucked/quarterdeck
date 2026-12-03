@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use crate::github_client::graphql_error;
 use crate::review_queries::{
-    ADD_REPLY_MUTATION, ADD_REVIEW_MUTATION, ADD_THREAD_MUTATION, AddReviewData,
+    ADD_REPLY_MUTATION, ADD_REVIEW_MUTATION, ADD_THREAD_MUTATION, AddReviewData, AddThreadData,
     DELETE_COMMENT_MUTATION, DELETE_REVIEW_MUTATION, IgnoredData, PENDING_REVIEW_QUERY,
     PendingReviewData, RESOLVE_THREAD_MUTATION, REVIEW_STATE_QUERY, ReviewStateData,
     SUBMIT_REVIEW_MUTATION, UNRESOLVE_THREAD_MUTATION, UPDATE_COMMENT_MUTATION,
@@ -141,7 +141,10 @@ impl GitHubClient {
         data.has_pending_review().map_err(graphql_error)
     }
 
-    /// Adds the submission's threads to pending review `review_id`, one by one.
+    /// Adds the submission's threads to pending review `review_id`, one by
+    /// one. An answer without the new conversation is a failure
+    /// ([`GitHubError::ThreadNotCreated`]): GitHub answers so, without an
+    /// error, for a line outside every hunk, having created nothing.
     fn add_threads(
         &self,
         review_id: &str,
@@ -149,10 +152,16 @@ impl GitHubClient {
         on_submitted: &mut dyn FnMut(SubmittedPart),
     ) -> Result<(), GitHubError> {
         for (index, thread) in submission.threads.iter().enumerate() {
-            let _: IgnoredData = self.graphql(
+            let added: AddThreadData = self.graphql(
                 ADD_THREAD_MUTATION,
                 &pending_thread_variables(review_id, thread),
             )?;
+            if !added.has_thread() {
+                return Err(GitHubError::ThreadNotCreated {
+                    path: thread.path.clone(),
+                    line: Some(thread.line),
+                });
+            }
             on_submitted(SubmittedPart::Thread(index));
         }
         Ok(())

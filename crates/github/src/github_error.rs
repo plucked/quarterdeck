@@ -54,6 +54,13 @@ pub enum GitHubError {
     /// (`MAX_VIEWED_CHANGES_PER_REQUEST`); the caller splits them first.
     #[error("{count} viewed marks are too many for one request")]
     TooManyViewedChanges { count: usize },
+    /// GitHub answered a request adding one conversation (to a pending
+    /// review) with no conversation and no error: it created nothing. It
+    /// answers so for a line outside every hunk of the file's diff, which
+    /// its API does not take. `line` is the conversation's (last) line,
+    /// `None` for one on the whole file.
+    #[error("GitHub did not create the comment on {path}{}: it answered without a conversation and without an error", line_wording(*line))]
+    ThreadNotCreated { path: String, line: Option<u32> },
     /// The response body did not match the expected JSON shape.
     #[error("decode error: {0}")]
     Decode(#[from] serde_json::Error),
@@ -109,6 +116,11 @@ fn retry_wording(retry_after_seconds: Option<u64>) -> String {
     }
 }
 
+/// ` line 12` after a conversation's path, or nothing for one on the file.
+fn line_wording(line: Option<u32>) -> String {
+    line.map_or_else(String::new, |line| format!(" line {line}"))
+}
+
 /// The `message` of GitHub's JSON error body, else the body as sent.
 fn api_message(body: &str) -> String {
     serde_json::from_str::<serde_json::Value>(body)
@@ -134,6 +146,29 @@ mod tests {
             body: "oops".to_owned(),
         };
         assert_eq!(error.to_string(), "GitHub API returned 500: oops");
+    }
+
+    /// A conversation GitHub silently did not create names its file and line.
+    #[test]
+    fn a_thread_not_created_names_its_place() {
+        let error = GitHubError::ThreadNotCreated {
+            path: "src/a.rs".into(),
+            line: Some(100),
+        };
+        assert!(
+            error
+                .to_string()
+                .starts_with("GitHub did not create the comment on src/a.rs line 100:")
+        );
+        let error = GitHubError::ThreadNotCreated {
+            path: "src/a.rs".into(),
+            line: None,
+        };
+        assert!(
+            error
+                .to_string()
+                .starts_with("GitHub did not create the comment on src/a.rs:")
+        );
     }
 
     /// A used-up budget says to wait until it refills; one with an unknown

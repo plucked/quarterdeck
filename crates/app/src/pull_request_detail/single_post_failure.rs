@@ -92,7 +92,8 @@ impl SinglePostFailure {
                 | GitHubError::Moved { .. }
                 | GitHubError::NotAPullRequest { .. }
                 | GitHubError::NoFileText { .. }
-                | GitHubError::TooManyViewedChanges { .. } => FailureCertainty::NotPosted,
+                | GitHubError::TooManyViewedChanges { .. }
+                | GitHubError::ThreadNotCreated { .. } => FailureCertainty::NotPosted,
             },
         }
     }
@@ -214,6 +215,12 @@ mod tests {
             }),
             SinglePostFailure::PendingReview,
             SinglePostFailure::NotSent("GitHub is not connected.".into()),
+            // `{"data": {"addPullRequestReviewThread": {"thread": null}}}`: no
+            // error, yet nothing created (a line outside every hunk).
+            SinglePostFailure::GitHub(GitHubError::ThreadNotCreated {
+                path: "README.md".into(),
+                line: Some(100),
+            }),
         ] {
             assert_eq!(
                 failure.certainty(),
