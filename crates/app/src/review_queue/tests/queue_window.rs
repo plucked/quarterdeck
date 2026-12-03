@@ -1,0 +1,210 @@
+//! The queue in a test window, offline, over an isolated cache, and what
+//! the scenarios read back from it.
+
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use qd_cache::{PullRequestListKey, QueueTab};
+use qd_github::{PullRequest, PullRequestBranches, PullRequestState, RepoRef, User};
+
+use crate::app_commands::install_app_commands;
+use crate::app_services::AppServices;
+use crate::app_settings::AppSettings;
+use crate::app_update::AppUpdater;
+use crate::avatar_images::AvatarImages;
+use crate::review_queue::ReviewQueue;
+use crate::review_queue::queue_row::QueueRow;
+use crate::review_queue::selection_origin::SelectionOrigin;
+use crate::shared_cache::SharedCache;
+use crate::ui_state::UiStateRecorder;
+
+/// Pull request `number` of `octo/{name}` titled `title`, from `head` into `main`.
+pub(super) fn pull_request(name: &str, number: u64, title: &str, head: &str) -> PullRequest {
+    PullRequest {
+        id: number,
+        number,
+        repo: RepoRef {
+            owner: "octo".into(),
+            name: name.into(),
+        },
+        title: title.into(),
+        body: None,
+        author: User {
+            login: "ana".into(),
+            avatar_url: String::new(),
+        },
+        html_url: String::new(),
+        draft: false,
+        state: PullRequestState::Open,
+        created_at: "start".into(),
+        updated_at: "version".into(),
+        labels: Vec::new(),
+        stack: None,
+        branches: Some(PullRequestBranches {
+            head_ref: head.into(),
+            base_ref: "main".into(),
+            head_repository: Some(format!("octo/{name}")),
+            default_branch: Some("main".into()),
+            revision: None,
+        }),
+        viewer_review: None,
+    }
+}
+
+/// Gizmos#7 "Old gadget", merged, and gizmos#8 "Closed gadget", closed:
+/// the pull requests opened before the launch in most scenarios.
+pub(super) fn opened_before() -> Vec<PullRequest> {
+    let mut merged = pull_request("gizmos", 7, "Old gadget", "feature-d");
+    merged.state = PullRequestState::Merged;
+    let mut closed = pull_request("gizmos", 8, "Closed gadget", "feature-e");
+    closed.state = PullRequestState::Closed;
+    vec![merged, closed]
+}
+
+/// Mine as most scenarios have it: widgets#1 "Gadget cache" and widgets#2
+/// "Sprocket polish", both into `main`.
+pub(super) fn mine() -> Vec<PullRequest> {
+    vec![
+        pull_request("widgets", 1, "Gadget cache", "feature-a"),
+        pull_request("widgets", 2, "Sprocket polish", "feature-b"),
+    ]
+}
+
+/// An offline queue over a cache holding Mine ([`mine`]), To review
+/// (gears#3 "Gadget tray") and the Opened group (`opened`). Launch selects
+/// Mine's first.
+pub(super) fn queue_window(
+    cx: &mut TestAppContext,
+    directory: &std::path::Path,
+    opened: &[PullRequest],
+) -> (Entity<ReviewQueue>, SharedCache, VisualTestContext) {
+    queue_window_with(cx, directory, &mine(), opened)
+}
+
+/// [`queue_window`] with Mine holding `authored` instead.
+pub(super) fn queue_window_with(
+    cx: &mut TestAppContext,
+    directory: &std::path::Path,
+    authored: &[PullRequest],
+    opened: &[PullRequest],
+) -> (Entity<ReviewQueue>, SharedCache, VisualTestContext) {
+    // An isolated cache and UI state, without a GitHub client.
+    let database = directory.join("cache");
+    let recorder = UiStateRecorder::open(&database).unwrap();
+    let cache = SharedCache::new(qd_cache::GitHubCache::open(&database).unwrap());
+    {
+        let mut cache = cache.lock();
+        cache
+            .replace_list(PullRequestListKey::AUTHORED, authored)
+            .unwrap();
+        cache
+            .replace_list(
+                PullRequestListKey::REVIEW_REQUESTED,
+                &[pull_request("gears", 3, "Gadget tray", "feature-c")],
+            )
+            .unwrap();
+        cache
+            .replace_list(PullRequestListKey::OPENED, opened)
+            .unwrap();
+    }
+    let services = AppServices {
+        github: Err("offline".into()),
+        token_source: None,
+        cache: cache.clone(),
+        database,
+    };
+    cx.update(|app| {
+        app.set_global(AppSettings::load(&recorder));
+        app.set_global(recorder);
+        AvatarImages::install(app);
+        install_app_commands(app);
+        AppUpdater::start(app);
+    });
+
+    // The queue in a window, settled.
+    let window = cx.add_window(|window, cx| ReviewQueue::new(services, window, cx));
+    cx.run_until_parked();
+    let queue = window.root(cx).unwrap();
+    (
+        queue,
+        cache,
+        VisualTestContext::from_window(window.into(), cx),
+    )
+}
+
+/// The ids of the cached Opened list.
+pub(super) fn cached_opened(cache: &SharedCache) -> Vec<u64> {
+    cache
+        .lock()
+        .list(PullRequestListKey::OPENED)
+        .unwrap()
+        .iter()
+        .map(|opened| opened.id)
+        .collect()
+}
+
+/// The ids of the Opened list in memory.
+pub(super) fn opened_ids(queue: &Entity<ReviewQueue>, visual: &mut VisualTestContext) -> Vec<u64> {
+    queue.read_with(visual, |queue, _| {
+        queue
+            .lists()
+            .opened
+            .iter()
+            .map(|opened| opened.id)
+            .collect()
+    })
+}
+
+/// The selected pull request's number and where it came from.
+pub(super) fn selection(
+    queue: &Entity<ReviewQueue>,
+    visual: &mut VisualTestContext,
+) -> (Option<u64>, SelectionOrigin) {
+    queue.read_with(visual, |queue, _| {
+        (
+            queue
+                .selected_pull_request()
+                .map(|selected| selected.number),
+            queue.selection_origin,
+        )
+    })
+}
+
+/// The search field's text.
+pub(super) fn field_text(queue: &Entity<ReviewQueue>, visual: &mut VisualTestContext) -> String {
+    queue.read_with(visual, |queue, cx| {
+        queue.search_input().read(cx).text().to_owned()
+    })
+}
+
+/// The counts the three tabs show.
+pub(super) fn tab_counts(
+    queue: &Entity<ReviewQueue>,
+    visual: &mut VisualTestContext,
+) -> [usize; 3] {
+    queue.read_with(visual, |queue, _| {
+        [
+            queue.tab_count(QueueTab::Authored),
+            queue.tab_count(QueueTab::ReviewRequested),
+            queue.tab_count(QueueTab::Others),
+        ]
+    })
+}
+
+/// The numbers of the pull requests the rows show, top to bottom (opened ones too).
+pub(super) fn shown_numbers(
+    queue: &Entity<ReviewQueue>,
+    visual: &mut VisualTestContext,
+) -> Vec<u64> {
+    queue.read_with(visual, |queue, _| {
+        queue
+            .rows()
+            .iter()
+            .filter_map(|row| match row {
+                QueueRow::Opened(index) => queue.lists().opened.get(*index),
+                row => row
+                    .pull_request_index()
+                    .and_then(|index| queue.shown_list().get(index)),
+            })
+            .map(|pull_request| pull_request.number)
+            .collect()
+    })
+}
