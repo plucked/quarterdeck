@@ -7,8 +7,8 @@ use super::queue_row::QueueRow;
 /// request (`#12`, `owner/name#12`, a link; a bare number names it in
 /// every known repository): (1) the row showing exactly that one in the
 /// shown tab or the Opened group; (2) its "Show … in To review" row, which
-/// switches to the other tab showing it (Mine, To review, Others in that
-/// order); (3) its "Open …" row; (4) the first other match (a number
+/// switches to the other tab showing it (Mine, To review, Others, Pinned
+/// in that order); (3) its "Open …" row; (4) the first other match (a number
 /// matches inside longer numbers, so `#12` also shows `#120`). For words:
 /// the first row showing a matching pull request, else the first "Open …"
 /// row. A dimmed stack layer outside the matches never counts. The rows
