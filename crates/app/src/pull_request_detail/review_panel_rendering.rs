@@ -2,7 +2,9 @@ use gpui::{AnyElement, Context, IntoElement, SharedString, div, prelude::*};
 use qd_cache::{NoteDestination, ReviewNote};
 use qd_github::{PullRequestReviewState, ReviewEvent};
 
-use super::comment_card_rendering::element_id;
+use super::comment_card_rendering::{
+    FILE_COMMENT_DRAFT_TOOLTIP, element_id, render_file_comment_mark,
+};
 use super::lines_label::note_lines_label;
 use super::pull_request_detail::PullRequestDetail;
 use crate::controls::{Button, SectionLabel, SegmentedControl, view_option};
@@ -267,6 +269,12 @@ impl PullRequestDetail {
                             .child(NumberFlow::label(lines)),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(first_line))
+                    .when(self.review().file_comment_drafts.contains(&id), |row| {
+                        row.child(render_file_comment_mark(
+                            element_id("note-row-file-comment", &key),
+                            FILE_COMMENT_DRAFT_TOOLTIP,
+                        ))
+                    })
                     .when(outdated, |row| {
                         row.child(
                             Button::new(element_id("copy-outdated", &key), "Copy draft").on_click(

@@ -29,6 +29,10 @@ const LINK_ICON: &str = "icons/format-link.svg";
 const COPY_LINK_TOOLTIP: &str = "Copy link to this conversation";
 /// The copy-link button's icon for a moment after a click.
 const COPIED_ICON: &str = "icons/check.svg";
+/// The mark on a GitHub comment that goes, or went, to GitHub on its file.
+const FILE_COMMENT_MARK: &str = "File comment";
+/// Why a GitHub draft beyond the patch carries the mark.
+pub(super) const FILE_COMMENT_DRAFT_TOOLTIP: &str = "GitHub's API takes line comments only on changed lines and their context, so this goes to GitHub as a comment on the file, led by a link to its lines.";
 /// The narrowest an editor's hint gets beside its buttons (narrower, the
 /// buttons go below it); alone on its line it takes the line, however narrow.
 const EDITOR_HINT_WIDTH: f32 = 200.;
@@ -130,6 +134,19 @@ impl PullRequestDetail {
                     .children(self.render_suggestion_button(editor)),
             )
             .child(self.render_composer_destination(cx));
+        // How a GitHub comment on lines beyond the patch goes, said before anything is typed.
+        let notice = editor
+            .github_placement
+            .as_ref()
+            .filter(|_| self.active_destination() == NoteDestination::GitHub)
+            .and_then(|placement| placement.notice(*side))
+            .map(|notice| {
+                div()
+                    .debug_selector(|| "composer-file-comment-notice".into())
+                    .text_xs()
+                    .text_color(theme::muted())
+                    .child(notice)
+            });
         let composer = div()
             .debug_selector(|| "comment-composer".into())
             .flex()
@@ -141,6 +158,7 @@ impl PullRequestDetail {
             .py_3()
             .child(header)
             .child(self.render_editor_text(editor))
+            .children(notice)
             .child(self.render_editor_buttons("composer", save_label, cx));
         frame_file_row(composer).into_any_element()
     }
@@ -471,11 +489,20 @@ impl PullRequestDetail {
             NoteDestination::Local => theme::renamed(),
         };
         let key = SharedString::from(note_key(id));
-        let leading = div().child(render_badge(label, color)).child(
-            div()
-                .text_color(theme::subtle())
-                .child(NumberFlow::label(lines)),
-        );
+        let is_file_comment = self.review().file_comment_drafts.contains(&id);
+        let leading = div()
+            .child(render_badge(label, color))
+            .child(
+                div()
+                    .text_color(theme::subtle())
+                    .child(NumberFlow::label(lines)),
+            )
+            .when(is_file_comment, |leading| {
+                leading.child(render_file_comment_mark(
+                    element_id("file-comment-mark", &key),
+                    FILE_COMMENT_DRAFT_TOOLTIP,
+                ))
+            });
         let mut actions = Vec::new();
         if !is_editing {
             let body = note.body.clone();
@@ -692,6 +719,20 @@ fn now_button_label(now: CommentNow, kind: SingleCommentKind) -> SharedString {
             format!("{}  ⇧⌘↩", kind.now_label()).into()
         }
     }
+}
+
+/// The quiet "File comment" mark with `tooltip` saying why, under `id`
+/// (its debug selector too): on a GitHub draft beyond the patch, in its
+/// card and in the Review tab's list, and on a file comment read back.
+pub(super) fn render_file_comment_mark(id: gpui::ElementId, tooltip: &'static str) -> AnyElement {
+    let selector = id.to_string();
+    div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .flex_none()
+        .child(render_badge(FILE_COMMENT_MARK, theme::muted()))
+        .tooltip(TextTooltip::builder(tooltip))
+        .into_any_element()
 }
 
 /// An element id made of a name and a key (a comment or note id).

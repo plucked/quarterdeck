@@ -2,7 +2,7 @@
 
 pub(super) mod cached_review;
 mod changed_since_viewed;
-mod comment_anywhere;
+pub(super) mod comment_anywhere;
 pub(super) mod comment_now;
 mod diff_find;
 mod focus_mode;

@@ -9,7 +9,7 @@
 //! and the side panel's Files, Review, Actions (merge, close) and Checks tabs.
 //!
 //! Files:
-//! - `tests/`: interaction scenarios for diff Find, split comment anchors, comments on revealed lines, conversation cards, Comment now and the prompt filter's result.
+//! - `tests/`: interaction scenarios for diff Find, split comment anchors, comments on revealed lines (and GitHub file comments beyond the patch), conversation cards, Comment now and the prompt filter's result.
 //! - `review_publication_gate.rs`: nonblocking arbitration of cancellation and durable publication.
 //! - `review_run_id.rs`: unique identities for concurrent review agent generations.
 //! - `review_agent_task.rs`: generation identity, snapshot and cancellation owned by a live task.
@@ -113,6 +113,9 @@
 //! - `comment_placement.rs`: `CommentPlacement`, which line each card and the composer go under.
 //! - `diff_line_ref.rs`: `DiffLineRef`, one line of a loaded file's diff, by file, side and number.
 //! - `comment_range.rs`: `CommentRange`, the lines the comment being written is about.
+//! - `patch_coverage.rs`: `PatchCoverage`, whether a comment's lines lie in one hunk of GitHub's patch or beyond it: the one decision every GitHub comment follows.
+//! - `file_comment_links.rs`: `FileCommentLinks`, the repository and shown commits a file comment's link to its lines is written against.
+//! - `github_placement.rs`: `GitHubPlacement`, how a GitHub comment on lines goes: a line conversation, a file comment linking them, or nothing without full commits; the composer's notice.
 //! - `comment_scope.rs`: `CommentScope`, whether GitHub's comments show with the local notes.
 //! - `composer_opening.rs`: `ComposerOpening`, a new comment or stretching the open one.
 //! - `comment_editor.rs`: `CommentEditor`, the comment being written and what it is for.
@@ -137,6 +140,8 @@
 //! - `review_actions.rs`: where new comments go, which cards show and where, starting the review over.
 //! - `comment_editing.rs`: the comment editor: opening it on a line, a reply or an edit, saving and closing it.
 //! - `github_review_actions.rs`: the GitHub review: loading the conversations, editing them on GitHub, submitting.
+//! - `collected_submission.rs`: `CollectedSubmission`, the review to submit made from the drafts, each placed on its lines or its file.
+//! - `pending_review_on_github.rs`: `PendingReviewOnGitHub`, whether a failed submission left a pending review on GitHub, and the status line saying so.
 //! - `local_note_actions.rs`: Claude session picker creation and the user's notes: adding, deleting, copying the local ones for an agent, finding one in the diff.
 //! - `side_panel_actions.rs`: the side panel's tab, the review's verdict, summary and comment destination.
 //! - `lines_label.rs`: `lines_label`, the lines a comment is about (`Line 42`, `Lines 40–42`).
@@ -205,6 +210,7 @@ mod candidate_file;
 mod change_diff_of;
 mod changed_files;
 mod changed_rows;
+mod collected_submission;
 mod comment_card;
 mod comment_card_rendering;
 mod comment_editing;
@@ -248,6 +254,7 @@ mod failure_certainty;
 mod fetch_changed_files;
 mod fetch_combined_files;
 mod fetch_file_text;
+mod file_comment_links;
 mod file_direction;
 mod file_loading;
 mod file_lookup;
@@ -261,6 +268,7 @@ mod filter_rendering;
 mod folder_summary;
 mod folder_viewed_state;
 mod github_connection;
+mod github_placement;
 mod github_review_actions;
 mod highlighted_diff;
 mod instruction_check;
@@ -275,8 +283,10 @@ mod local_review_export;
 mod matched_file;
 mod operation_status;
 mod parsed_description;
+mod patch_coverage;
 mod pending_brief;
 mod pending_guided_review;
+mod pending_review_on_github;
 mod place_in_file;
 mod placed_card;
 mod post_outcome;

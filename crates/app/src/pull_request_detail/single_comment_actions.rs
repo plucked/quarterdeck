@@ -1,6 +1,6 @@
 use gpui::{App, Context, EntityId, SharedString, Window};
 use qd_cache::{NoteAnchor, NoteDestination, ReviewNote, ReviewScope};
-use qd_github::{PullRequestRevision, ThreadLines};
+use qd_github::{NewThreadSubject, PullRequestRevision, ThreadLines};
 
 use super::comment_editor::{CommentEditor, EditorTarget};
 use super::comment_now::CommentNow;
@@ -214,17 +214,40 @@ impl PullRequestDetail {
                 side,
                 line,
                 start_line,
-            } => Ok(SingleComment::Thread {
-                pull_request_node_id,
-                head_sha: self.pinned_head(editor)?,
-                path: draft.path.clone(),
-                lines: ThreadLines {
+            } => {
+                let head_sha = self.pinned_head(editor)?;
+                let lines = ThreadLines {
                     side: *side,
                     line: *line,
                     start_line: *start_line,
-                },
-                body: draft.body.clone(),
-            }),
+                };
+                // On the lines inside the patch, else on the file, linking them.
+                let placement = self
+                    .file_comment_links()
+                    .and_then(|links| editor.target.github_placement(self.loaded_files(), &links))
+                    .ok_or(FILES_NOT_LOADED)?;
+                let thread = placement.thread(&draft.path, lines, &draft.body)?;
+                match thread.subject {
+                    NewThreadSubject::Lines(lines) => Ok(SingleComment::Thread {
+                        pull_request_node_id,
+                        head_sha,
+                        path: thread.path,
+                        lines,
+                        body: thread.body,
+                    }),
+                    NewThreadSubject::File => {
+                        let pull_request = self.pull_request().ok_or(FILES_NOT_LOADED)?;
+                        Ok(SingleComment::FileComment {
+                            pull_request_node_id,
+                            repo: pull_request.repo.clone(),
+                            number: pull_request.number,
+                            head_sha,
+                            path: thread.path,
+                            body: thread.body,
+                        })
+                    }
+                }
+            }
             NoteAnchor::Reply { thread_id } => Ok(SingleComment::Reply {
                 pull_request_node_id,
                 thread_id: thread_id.clone(),
@@ -1274,5 +1297,85 @@ mod tests {
                 assert_eq!(status, "Idle");
             }
         }
+    }
+
+    /// Comment now on lines beyond the patch takes the file-comment route:
+    /// REST's comment on the file, pinned to the shown head, its body the
+    /// link to the lines, a blank line and the text; in the patch it stays a
+    /// line conversation. A 422 refusal of it posted nothing.
+    #[gpui::test]
+    fn comment_now_beyond_the_patch_is_a_file_comment(cx: &mut gpui::TestAppContext) {
+        use crate::pull_request_detail::tests::cached_review::cached_services;
+        use crate::pull_request_detail::tests::comment_anywhere::{BASE, HEAD, revealed_fixture};
+
+        let directory = tempfile::tempdir().unwrap();
+        let services = cached_services(cx, directory.path());
+        let (pane, visual) =
+            cx.add_window_view(|_, cx| revealed_fixture(services, NoteDestination::GitHub, cx));
+        let comment_on = |visual: &mut VisualTestContext, side, line, start_line| {
+            visual.update(|window, app| {
+                pane.update(app, |detail, cx| {
+                    detail.open_range_composer(
+                        CommentRange::ending_at(0, side, line, start_line),
+                        window,
+                        cx,
+                    );
+                    let editor = detail.review().editor.as_ref().unwrap();
+                    editor
+                        .text
+                        .clone()
+                        .update(cx, |area, cx| area.set_text("Why here?", cx));
+                    let editor = detail.review().editor.as_ref().unwrap();
+                    let draft = detail.draft_of(editor, cx).unwrap();
+                    detail.single_comment_of(editor, &draft)
+                })
+            })
+        };
+
+        // Revealed lines and a range across the former boundary: a file comment.
+        assert_eq!(
+            comment_on(visual, LineSide::New, 8, Some(5)),
+            Ok(SingleComment::FileComment {
+                pull_request_node_id: "PR_node".into(),
+                repo: pull_request(1, "version").repo,
+                number: 1,
+                head_sha: HEAD.into(),
+                path: "a.txt".into(),
+                body: format!(
+                    "https://github.com/{}/blob/{HEAD}/a.txt#L5-L8\n\nWhy here?",
+                    pull_request(1, "version").repo.full_name()
+                ),
+            })
+        );
+        assert!(matches!(
+            comment_on(visual, LineSide::Old, 5, None),
+            Ok(SingleComment::FileComment { body, .. })
+                if body.contains(&format!("/blob/{BASE}/a.txt#L5\n\n"))
+        ));
+
+        // A changed line inside the patch: a line conversation, as before.
+        assert!(matches!(
+            comment_on(visual, LineSide::New, 2, None),
+            Ok(SingleComment::Thread { path, body, .. }) if path == "a.txt" && body == "Why here?"
+        ));
+
+        // Without the full head, no link can be written, and it says so.
+        visual.update(|_, app| {
+            pane.update(app, |detail, _| detail.shown_head_sha = Some("head".into()));
+        });
+        visual.update(|window, app| {
+            pane.update(app, |detail, cx| detail.close_editor(window, cx));
+        });
+        assert_eq!(
+            comment_on(visual, LineSide::New, 5, None),
+            Err(crate::pull_request_detail::github_placement::UNLINKABLE.into())
+        );
+
+        // REST's 422 refusal of a file comment posted nothing.
+        let refusal = SinglePostFailure::GitHub(GitHubError::Api {
+            status: 422,
+            body: r#"{"message":"Validation Failed"}"#.into(),
+        });
+        assert_eq!(refusal.certainty(), FailureCertainty::NotPosted);
     }
 }

@@ -3,7 +3,7 @@
 
 use gpui::{Context, Modifiers};
 use qd_cache::{DiffLayout, NoteAnchor, NoteDestination, ReviewScope, UiStateStore};
-use qd_github::{LineSide, PullRequestFile};
+use qd_github::{LineSide, PullRequestFile, PullRequestReviewState};
 
 use super::cached_review::{cached_services, pull_request};
 use super::split_comments::{click, drag, expect_anchor};
@@ -18,8 +18,12 @@ use crate::ui_state::UiStateRecorder;
 const PATCH: &str = "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n@@ -7,3 +7,3 @@\n g\n-h\n+H\n i";
 /// The file after the change.
 const TEXT: &str = "a\nB\nc\nd\ne\nf\ng\nH\ni\nj\n";
+/// The shown head and base, full commit ids, so file comments can link lines.
+pub(in crate::pull_request_detail) const HEAD: &str = "8d0e4d1b891fa68ae8b14a40765448f6627420fe";
+pub(in crate::pull_request_detail) const BASE: &str = "b1d0952c9ed577acfe701ca70a8e2b66a248f67a";
 
-/// Pull request 1 at head `head` and base `base`, its one file shown
+/// Pull request 1 (`octo/widgets#1`) at [`HEAD`] and [`BASE`], its
+/// conversations read without a pending review, its one file `a.txt` shown
 /// unified with lines 4–6 revealed between its two hunks, which joins them;
 /// new comments go to `destination`.
 ///
@@ -27,7 +31,7 @@ const TEXT: &str = "a\nB\nc\nd\ne\nf\ng\nH\ni\nj\n";
 /// 6 `c`, 7–9 `d e f` (revealed), 10 `g`, 11 `-h`, 12 `+H`, 13 `i`, then
 /// the bar over the hidden last line; an open composer or a card adds a row
 /// under its line.
-pub(super) fn revealed_fixture(
+pub(in crate::pull_request_detail) fn revealed_fixture(
     services: AppServices,
     destination: NoteDestination,
     cx: &mut Context<PullRequestDetail>,
@@ -48,10 +52,18 @@ pub(super) fn revealed_fixture(
         LoadedFile::build_revealing(file, detail.diff_settings.diff_options(), TEXT, 4..7).unwrap();
     detail.changed_files = Some(ChangedFiles::Loaded(vec![loaded]));
     detail.viewed_scope = Some(ReviewScope::PullRequest(1));
-    detail.shown_head_sha = Some("head".into());
-    detail.shown_base_sha = Some("base".into());
-    detail.review.comments.head_sha = Some("head".into());
-    detail.review.comments.base_sha = Some("base".into());
+    detail.shown_head_sha = Some(HEAD.into());
+    detail.shown_base_sha = Some(BASE.into());
+    detail.review.comments.head_sha = Some(HEAD.into());
+    detail.review.comments.base_sha = Some(BASE.into());
+    detail.review.comments.github = Some(PullRequestReviewState {
+        pull_request_node_id: "PR_node".into(),
+        viewer_login: "octocat".into(),
+        viewer_is_author: false,
+        pending_review_id: None,
+        pending_review_commit: None,
+        threads: vec![],
+    });
     detail.set_comment_destination(destination, cx);
     detail.rebuild_rows(ScrollAnchor::Top);
     detail
@@ -110,4 +122,75 @@ fn revealed_lines_take_comments_and_ranges_cross_former_hunk_boundaries(
     drag("comment-line-6", "comment-line-10", visual);
     click("selected-lines-comment", Modifiers::default(), visual);
     expect_anchor(&pane, LineSide::New, Some(3), 7, visual);
+}
+
+/// Whether the element with debug selector `selector` is drawn.
+fn is_drawn(visual: &mut gpui::VisualTestContext, selector: &str) -> bool {
+    visual
+        .debug_bounds(Box::leak(selector.to_owned().into_boxed_str()))
+        .is_some()
+}
+
+/// A GitHub comment on a revealed line says before anything is typed that
+/// it goes to GitHub as a comment on the file linking the lines, and offers
+/// no suggested change; one on a changed line says nothing and offers it.
+/// Saved, the draft beyond the patch carries the "File comment" mark.
+#[gpui::test]
+fn github_drafts_beyond_the_patch_say_how_they_go(cx: &mut gpui::TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let services = cached_services(cx, directory.path());
+    let (pane, visual) =
+        cx.add_window_view(|_, cx| revealed_fixture(services, NoteDestination::GitHub, cx));
+
+    // A changed line inside the patch: no notice, Suggest change offered.
+    click("comment-line-5", Modifiers::default(), visual);
+    expect_anchor(&pane, LineSide::New, None, 2, visual);
+    assert!(!is_drawn(visual, "composer-file-comment-notice"));
+    assert!(is_drawn(visual, "composer-suggest-change"));
+    visual.update(|window, app| pane.update(app, |detail, cx| detail.close_editor(window, cx)));
+    visual.run_until_parked();
+
+    // A revealed line: the notice names the line, and no suggestion is offered.
+    click("comment-line-8", Modifiers::default(), visual);
+    expect_anchor(&pane, LineSide::New, None, 5, visual);
+    assert!(is_drawn(visual, "composer-file-comment-notice"));
+    // (Read from the editor: the list can keep an earlier frame's bounds
+    // of a row it did not draw again, so a missing button is not looked up.)
+    let (has_suggestion, notice) = visual.update(|_, app| {
+        let editor = pane.read(app).review().editor.as_ref().unwrap();
+        (
+            editor.suggestion_source.is_some(),
+            editor
+                .github_placement
+                .as_ref()
+                .unwrap()
+                .notice(LineSide::New),
+        )
+    });
+    assert!(!has_suggestion);
+    assert_eq!(
+        notice.as_deref(),
+        Some(
+            "GitHub's API takes line comments only on changed lines and their context. This is sent as a comment on the file, with a link to line 5."
+        )
+    );
+
+    // Saved as a draft, it is marked as a file comment; the local view of it is not.
+    visual.simulate_input("Why here?");
+    visual.update(|window, app| pane.update(app, |detail, cx| detail.save_editor(window, cx)));
+    visual.run_until_parked();
+    let id = visual.update(|_, app| {
+        let review = pane.read(app).review();
+        assert_eq!(review.comments.notes.len(), 1);
+        let id = review.comments.notes[0].id;
+        assert!(review.file_comment_drafts.contains(&id));
+        id
+    });
+    assert!(is_drawn(
+        visual,
+        &format!(
+            "file-comment-mark-{}",
+            crate::pull_request_detail::review_comments::note_key(id)
+        )
+    ));
 }

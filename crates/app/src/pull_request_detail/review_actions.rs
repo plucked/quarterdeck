@@ -42,8 +42,9 @@ impl PullRequestDetail {
         }
     }
 
-    /// Recomputes the cards for the active destination and where they and
-    /// the composer go; the row rebuild that follows places them.
+    /// Recomputes the cards for the active destination, which drafts go to
+    /// GitHub as file comments, and where the cards and the composer go;
+    /// the row rebuild that follows places them.
     pub(super) fn refresh_comment_layout(&mut self) {
         let composer = match self.review().editor.as_ref().map(|editor| &editor.target) {
             Some(EditorTarget::NewComment {
@@ -61,9 +62,14 @@ impl PullRequestDetail {
             .map(|loaded| loaded.filename().to_owned())
             .collect();
         let scope = self.comment_scope();
+        let file_comment_drafts = self
+            .review()
+            .comments
+            .file_comment_drafts(self.loaded_files());
         let review = self.review_mut();
         review.comments.refresh_documents();
         review.cards = review.comments.cards(scope);
+        review.file_comment_drafts = file_comment_drafts;
         review.placement = CommentPlacement::build(
             &review.cards,
             |path| files.iter().position(|file| file == path),

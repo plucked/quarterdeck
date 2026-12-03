@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::SharedString;
@@ -8,6 +8,8 @@ use qd_markdown::MarkdownDocument;
 
 use super::comment_card::CommentCard;
 use super::comment_scope::CommentScope;
+use super::loaded_file::LoadedFile;
+use super::patch_coverage::PatchCoverage;
 use super::placed_card::PlacedCard;
 
 /// The review comments of the shown files: GitHub's conversations (a single
@@ -84,6 +86,36 @@ impl ReviewComments {
             }
         }
         cards
+    }
+
+    /// The GitHub drafts of the shown revision on lines beyond the patch of
+    /// their file in `files` ([`PatchCoverage::BeyondPatch`]): they go to
+    /// GitHub as comments on the file, linking their lines. Outdated drafts
+    /// and drafts of files not loaded are left out.
+    pub fn file_comment_drafts(&self, files: &[LoadedFile]) -> HashSet<NoteId> {
+        self.notes_to(NoteDestination::GitHub)
+            .filter(|note| {
+                note.matches_revision(self.head_sha.as_deref(), self.base_sha.as_deref())
+            })
+            .filter_map(|note| {
+                let NoteAnchor::Line {
+                    side,
+                    line,
+                    start_line,
+                } = &note.anchor
+                else {
+                    return None;
+                };
+                let loaded = files.iter().find(|loaded| loaded.filename() == note.path)?;
+                let coverage = PatchCoverage::of(
+                    loaded.file.patch.as_deref(),
+                    *side,
+                    start_line.unwrap_or(*line),
+                    *line,
+                );
+                (coverage == PatchCoverage::BeyondPatch).then_some(note.id)
+            })
+            .collect()
     }
 
     /// Whether the GitHub review can be submitted: it has drafts, a pending
@@ -210,5 +242,61 @@ mod tests {
             .map(|card| card.anchor)
             .collect();
         assert_eq!(anchors, [None, Some((LineSide::New, 1))]);
+    }
+
+    /// Only GitHub drafts of the shown revision beyond their file's patch
+    /// go as file comments: not drafts in the patch, local notes, outdated
+    /// drafts or drafts of files not loaded.
+    #[test]
+    fn file_comment_drafts_are_github_drafts_beyond_the_patch() {
+        use qd_cache::ReviewScope;
+        use qd_diff::DiffOptions;
+        use qd_github::PullRequestFile;
+
+        let files = [LoadedFile::build(
+            PullRequestFile {
+                filename: "a.rs".into(),
+                previous_filename: None,
+                status: "modified".into(),
+                additions: 1,
+                deletions: 1,
+                patch: Some("@@ -10,3 +10,3 @@\n a\n-b\n+B\n c".into()),
+                sha: None,
+            },
+            DiffOptions::default(),
+        )];
+        let note = |destination, path: &str, line, head: &str| ReviewNote {
+            id: NoteId::generate(),
+            destination,
+            scope: ReviewScope::PullRequest(1),
+            path: path.into(),
+            head_sha: Some(head.into()),
+            base_sha: Some("base".into()),
+            excerpt: None,
+            anchor: NoteAnchor::Line {
+                side: LineSide::New,
+                line,
+                start_line: None,
+            },
+            body: String::new(),
+            created_at: 0,
+            updated_at: 0,
+        };
+        let comments = ReviewComments {
+            notes: vec![
+                note(NoteDestination::GitHub, "a.rs", 40, "head"),
+                note(NoteDestination::GitHub, "a.rs", 11, "head"),
+                note(NoteDestination::Local, "a.rs", 40, "head"),
+                note(NoteDestination::GitHub, "a.rs", 40, "older"),
+                note(NoteDestination::GitHub, "b.rs", 40, "head"),
+            ],
+            head_sha: Some("head".into()),
+            base_sha: Some("base".into()),
+            ..ReviewComments::default()
+        };
+        assert_eq!(
+            comments.file_comment_drafts(&files),
+            HashSet::from([comments.notes[0].id])
+        );
     }
 }

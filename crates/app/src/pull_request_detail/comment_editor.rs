@@ -4,6 +4,8 @@ use gpui::{Entity, Subscription};
 use qd_cache::NoteId;
 use qd_github::{LineSide, PullRequestRevision};
 
+use super::file_comment_links::FileCommentLinks;
+use super::github_placement::GitHubPlacement;
 use super::loaded_file::LoadedFile;
 use super::post_outcome::PostOutcome;
 use crate::text_area::TextArea;
@@ -14,6 +16,10 @@ pub struct CommentEditor {
     pub text: Entity<TextArea>,
     /// Original replacement text at the current inline anchor, read once per range change.
     pub(super) suggestion_source: Option<Arc<str>>,
+    /// How a new comment on its lines goes to GitHub (on the lines, or on
+    /// the file linking them), read once per range change; `None` for
+    /// other targets and while no pull request shows.
+    pub(super) github_placement: Option<GitHubPlacement>,
     /// The shown head and base when it opened (`None` while unknown): the
     /// revision a new comment's lines are of.
     pub opened_on: Option<PullRequestRevision>,
@@ -49,6 +55,33 @@ pub enum EditorTarget {
 }
 
 impl EditorTarget {
+    /// How a new comment on its lines goes to GitHub, decided from its file
+    /// in `files` with links written against `links`; `None` for other targets.
+    pub(super) fn github_placement(
+        &self,
+        files: &[LoadedFile],
+        links: &FileCommentLinks,
+    ) -> Option<GitHubPlacement> {
+        let Self::NewComment {
+            file,
+            side,
+            line,
+            start_line,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let loaded = files.get(*file)?;
+        Some(GitHubPlacement::of(
+            loaded,
+            links,
+            *side,
+            start_line.unwrap_or(*line),
+            *line,
+        ))
+    }
+
     /// Source for a GitHub suggestion, only for a new comment on head-side patch lines.
     pub(super) fn suggestion_source(&self, files: &[LoadedFile]) -> Option<Arc<str>> {
         let Self::NewComment {

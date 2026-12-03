@@ -64,7 +64,7 @@ impl PullRequestDetail {
             *line = extended.last;
             *start_line = (extended.first < extended.last).then_some(extended.first);
         }
-        self.refresh_suggestion_source();
+        self.refresh_editor_lines();
         self.refresh_comment_files(&[Some(at.file)]);
         cx.notify();
     }
@@ -141,11 +141,15 @@ impl PullRequestDetail {
             .and_then(|editor| self.editor_file(&editor.target));
         let opened_file = self.editor_file(&target);
         let suggestion_source = target.suggestion_source(self.loaded_files());
+        let github_placement = self
+            .file_comment_links()
+            .and_then(|links| target.github_placement(self.loaded_files(), &links));
         let opened_on = self.shown_revision();
         self.review_mut().editor = Some(CommentEditor {
             target,
             text: area,
             suggestion_source,
+            github_placement,
             opened_on,
             post_outcome: None,
             may_have_been_posted: false,
@@ -165,15 +169,27 @@ impl PullRequestDetail {
         cx.notify();
     }
 
-    /// Updates the code offered by Suggest change after the composer range is extended.
-    pub(super) fn refresh_suggestion_source(&mut self) {
-        let source = self
+    /// Updates what follows from the composer's lines after its range is
+    /// extended: the code offered by Suggest change, and how a GitHub
+    /// comment on them goes (with the composer's notice).
+    pub(super) fn refresh_editor_lines(&mut self) {
+        let links = self.file_comment_links();
+        let (source, placement) = self
             .review()
             .editor
             .as_ref()
-            .and_then(|editor| editor.target.suggestion_source(self.loaded_files()));
+            .map(|editor| {
+                (
+                    editor.target.suggestion_source(self.loaded_files()),
+                    links.and_then(|links| {
+                        editor.target.github_placement(self.loaded_files(), &links)
+                    }),
+                )
+            })
+            .unwrap_or_default();
         if let Some(editor) = &mut self.review_mut().editor {
             editor.suggestion_source = source;
+            editor.github_placement = placement;
         }
     }
 

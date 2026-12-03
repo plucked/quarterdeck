@@ -1,33 +1,38 @@
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::Context;
-use qd_cache::{NoteAnchor, NoteDestination, NoteId, ReviewNote, ReviewScope, ReviewSummary};
-use qd_github::{
-    GitHubError, NewReviewThread, NewThreadReply, NewThreadSubject, PullRequestReviewState,
-    ReviewEvent, ReviewSubmission, SubmittedPart, ThreadLines,
-};
+use qd_cache::{NoteDestination, ReviewNote, ReviewScope, ReviewSummary};
+use qd_github::{GitHubError, PullRequestReviewState, ReviewEvent, SubmittedPart};
 
+use super::collected_submission::CollectedSubmission;
 use super::detail_event::DetailEvent;
+use super::file_comment_links::FileCommentLinks;
 use super::operation_status::OperationStatus;
+use super::pending_review_on_github::PendingReviewOnGitHub;
 use super::pull_request_detail::PullRequestDetail;
 use super::review_target::ReviewTarget;
 use super::thread_resolution::ThreadResolution;
 use crate::avatar_images::AvatarImages;
 use crate::ui_state::{ReviewChange, UiStateRecorder};
 
-/// A GitHub review to submit, with the ids of the notes its new
-/// conversations and replies come from, in order, so each draft GitHub
-/// takes can be dropped as it is taken.
-struct CollectedSubmission {
-    submission: ReviewSubmission,
-    thread_notes: Vec<NoteId>,
-    reply_notes: Vec<NoteId>,
-}
+/// Said when a draft's lines are of an earlier revision than the one shown.
+const OUTDATED_DRAFT: &str = "An outdated draft refers to earlier code. Recreate it on the current diff and remove the old draft before submitting.";
 
 impl PullRequestDetail {
     /// Whether the shown files can take GitHub comments (a single pull request).
     pub(super) fn can_review_on_github(&self) -> bool {
         *self.target() == ReviewTarget::Layer
+    }
+
+    /// What file comments' links are written against: the shown pull
+    /// request's repository and the shown head and base; `None` while no
+    /// pull request shows.
+    pub(super) fn file_comment_links(&self) -> Option<FileCommentLinks> {
+        Some(FileCommentLinks::new(
+            self.pull_request()?.repo.clone(),
+            self.shown_head_sha.clone(),
+            self.shown_base_sha.clone(),
+        ))
     }
 
     /// Reads GitHub's conversations and the viewer's pending review for the
@@ -203,27 +208,16 @@ impl PullRequestDetail {
             return;
         };
 
-        if self
-            .review()
-            .comments
-            .notes_to(NoteDestination::GitHub)
-            .any(|note| {
-                !note.matches_revision(self.shown_head_sha(), self.shown_base_sha.as_deref())
-            })
-        {
-            self.review_mut().status = OperationStatus::Failed("An outdated draft refers to earlier code. Recreate it on the current diff and remove the old draft before submitting.".into());
-            cx.notify();
-            return;
-        }
         let original_summary = self.review().comments.summary.clone();
-        let Some(head_sha) = self.shown_head_sha() else {
-            return;
-        };
-        let CollectedSubmission {
+        let Some(CollectedSubmission {
             mut submission,
             thread_notes,
             reply_notes,
-        } = self.collect_submission(head_sha.to_owned());
+        }) = self.collect_submission(&original_summary, cx)
+        else {
+            return;
+        };
+        let had_pending_review = state.pending_review_id.is_some();
         // GitHub refuses approving or requesting changes on one's own pull request.
         if state.viewer_is_author {
             submission.event = ReviewEvent::Comment;
@@ -239,9 +233,18 @@ impl PullRequestDetail {
                     taken_sender.unbounded_send(part).ok();
                 })
             });
+            // A pending review begun earlier holds what GitHub takes from the start.
+            let mut pending_review = if had_pending_review {
+                PendingReviewOnGitHub::Holding
+            } else {
+                PendingReviewOnGitHub::None
+            };
             while let Some(part) = taken.next().await {
                 let id = match part {
-                    SubmittedPart::PendingReview => None,
+                    SubmittedPart::PendingReview => {
+                        pending_review = PendingReviewOnGitHub::Holding;
+                        None
+                    }
                     SubmittedPart::Thread(index) => thread_notes.get(index).copied(),
                     SubmittedPart::Reply(index) => reply_notes.get(index).copied(),
                 };
@@ -257,7 +260,13 @@ impl PullRequestDetail {
             let submitted = submitted.await;
             detail
                 .update(cx, |detail, cx| {
-                    detail.finish_submission(pull_request_id, submitted, &original_summary, cx);
+                    detail.finish_submission(
+                        pull_request_id,
+                        submitted,
+                        pending_review,
+                        &original_summary,
+                        cx,
+                    );
                 })
                 .ok();
         });
@@ -267,14 +276,61 @@ impl PullRequestDetail {
         cx.notify();
     }
 
+    /// The review to submit from the GitHub drafts and `summary`, each
+    /// draft on its lines inside the patch and on its file beyond it; `None`
+    /// when it cannot go, the status line saying why (an outdated draft, a
+    /// draft beyond the patch whose lines cannot be linked), or while no
+    /// head shows.
+    fn collect_submission(
+        &mut self,
+        summary: &ReviewSummary,
+        cx: &mut Context<Self>,
+    ) -> Option<CollectedSubmission> {
+        // Every draft must be of the shown revision: line numbers name code only there.
+        let drafts: Vec<ReviewNote> = self
+            .review()
+            .comments
+            .notes_to(NoteDestination::GitHub)
+            .cloned()
+            .collect();
+        if drafts.iter().any(|note| {
+            !note.matches_revision(self.shown_head_sha(), self.shown_base_sha.as_deref())
+        }) {
+            return self.refuse_submission(OUTDATED_DRAFT, cx);
+        }
+
+        // Each draft goes on its lines inside the patch, on its file beyond it.
+        let head_sha = self.shown_head_sha()?.to_owned();
+        let links = self.file_comment_links()?;
+        match CollectedSubmission::collect(&drafts, summary, head_sha, self.loaded_files(), &links)
+        {
+            Ok(collected) => Some(collected),
+            Err(reason) => self.refuse_submission(reason, cx),
+        }
+    }
+
+    /// Says in the status line why the review cannot be submitted; no
+    /// submission, for the caller to return.
+    fn refuse_submission(
+        &mut self,
+        reason: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Option<CollectedSubmission> {
+        self.review_mut().status = OperationStatus::Failed(reason.into());
+        cx.notify();
+        None
+    }
+
     /// Takes in how the submission of pull request `pull_request_id`'s
     /// review ended: its saved summary goes once submitted, and while that
-    /// pull request still shows, the review tab says how it went and the
-    /// conversations are read again.
+    /// pull request still shows, the review tab says how it went (a failure
+    /// with a pending review on GitHub says what it holds and what to do)
+    /// and the conversations are read again.
     fn finish_submission(
         &mut self,
         pull_request_id: u64,
         submitted: Result<(), GitHubError>,
+        pending_review: PendingReviewOnGitHub,
         original_summary: &ReviewSummary,
         cx: &mut Context<Self>,
     ) {
@@ -311,66 +367,10 @@ impl PullRequestDetail {
                 }
                 OperationStatus::Done("Review submitted.".into())
             }
-            Err(error) => OperationStatus::Failed(format!("{error:#}").into()),
+            Err(error) => OperationStatus::Failed(pending_review.failure_status(&error).into()),
         };
         self.load_github_review(cx);
         self.rebuild_rows_in_place();
         cx.notify();
-    }
-
-    /// The GitHub review to submit from the drafts and the summary, with
-    /// the note ids of its threads and replies in order.
-    fn collect_submission(&self, head_sha: String) -> CollectedSubmission {
-        // The drafts: new conversations and replies, with their note ids.
-        let drafts: Vec<ReviewNote> = self
-            .review()
-            .comments
-            .notes_to(NoteDestination::GitHub)
-            .cloned()
-            .collect();
-        let mut threads = Vec::new();
-        let mut thread_notes = Vec::new();
-        let mut replies = Vec::new();
-        let mut reply_notes = Vec::new();
-        for note in drafts {
-            match note.anchor {
-                NoteAnchor::Line {
-                    side,
-                    line,
-                    start_line,
-                } => {
-                    threads.push(NewReviewThread {
-                        path: note.path,
-                        subject: NewThreadSubject::Lines(ThreadLines {
-                            side,
-                            line,
-                            start_line,
-                        }),
-                        body: note.body,
-                    });
-                    thread_notes.push(note.id);
-                }
-                NoteAnchor::Reply { thread_id } => {
-                    replies.push(NewThreadReply {
-                        thread_id,
-                        body: note.body,
-                    });
-                    reply_notes.push(note.id);
-                }
-            }
-        }
-        let summary: ReviewSummary = self.review().comments.summary.clone();
-        let submission = ReviewSubmission {
-            head_sha,
-            event: summary.event,
-            body: summary.body.trim().to_owned(),
-            threads,
-            replies,
-        };
-        CollectedSubmission {
-            submission,
-            thread_notes,
-            reply_notes,
-        }
     }
 }

@@ -1,5 +1,7 @@
+use std::collections::HashSet;
+
 use gpui::{Entity, Subscription, Task};
-use qd_cache::{NoteDestination, ReviewNote};
+use qd_cache::{NoteDestination, NoteId, ReviewNote};
 
 use super::comment_editor::CommentEditor;
 use super::comment_placement::CommentPlacement;
@@ -56,6 +58,10 @@ pub struct ReviewPane {
     pub held_drafts: Vec<ReviewNote>,
     /// The conversation whose link was just copied, while its button says so.
     pub copied_link: Option<CopiedThreadLink>,
+    /// The GitHub drafts of the shown revision on lines beyond the patch,
+    /// which go to GitHub as comments on their file: worked out with the
+    /// cards, read by their "File comment" marks.
+    pub file_comment_drafts: HashSet<NoteId>,
 }
 
 impl ReviewPane {
@@ -88,6 +94,7 @@ impl Default for ReviewPane {
             failed_post_check: None,
             held_drafts: Vec::new(),
             copied_link: None,
+            file_comment_drafts: HashSet::new(),
         }
     }
 }
