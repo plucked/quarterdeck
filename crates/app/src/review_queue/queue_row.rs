@@ -47,6 +47,8 @@ pub enum QueueRow {
     Opened(usize),
     /// The note of a tab whose list has no match for the typed search.
     NoMatches,
+    /// The Pinned tab's note while nothing is pinned: how to pin.
+    PinnedHint,
 }
 
 impl QueueRow {
@@ -151,6 +153,16 @@ impl QueueRow {
         rows
     }
 
+    /// The rows of the Pinned tab: one per pull request of `shown`
+    /// (indexes in the pinned list, in pin order), flat: no repository
+    /// headers, no stack grouping.
+    pub fn build_pinned(shown: &[usize]) -> Vec<Self> {
+        shown
+            .iter()
+            .map(|&index| Self::PullRequest(index))
+            .collect()
+    }
+
     /// The index in the shown list of the pull request this row shows.
     pub fn pull_request_index(&self) -> Option<usize> {
         match self {
@@ -164,7 +176,8 @@ impl QueueRow {
             | Self::OpenTarget(_)
             | Self::OpenedHeader { .. }
             | Self::Opened(_)
-            | Self::NoMatches => None,
+            | Self::NoMatches
+            | Self::PinnedHint => None,
         }
     }
 }

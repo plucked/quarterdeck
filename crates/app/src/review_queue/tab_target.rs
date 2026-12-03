@@ -6,13 +6,6 @@ use qd_github::{PullRequest, RepoRef};
 use super::queue_query::QueueQuery;
 use super::shown_pull_requests::ShownPullRequests;
 
-/// The other tabs a pull request may be shown in, in the order they are tried.
-const TABS: [QueueTab; 3] = [
-    QueueTab::Authored,
-    QueueTab::ReviewRequested,
-    QueueTab::Others,
-];
-
 /// A pull request the query names exactly that another tab shows: a
 /// "Show owner/name#12 in To review" row above the results, which switches
 /// to that tab and selects it (what Return does when neither the shown tab
@@ -39,8 +32,8 @@ impl TabTarget {
     /// The rows a query naming a pull request offers: each pull request it
     /// names exactly ([`QueueQuery::is_referenced`]: that number, in its
     /// repository when named) that another tab shows (Mine, To review,
-    /// Others in that order; each pull request once), unless the shown tab
-    /// or the Opened group has it already. None for words.
+    /// Others, Pinned in that order; each pull request once), unless the
+    /// shown tab or the Opened group has it already. None for words.
     pub fn for_query(
         query: &QueueQuery,
         shown: &ShownPullRequests<'_>,
@@ -62,7 +55,7 @@ impl TabTarget {
 
         // The others, by the first other tab showing each.
         let mut targets = Vec::new();
-        for tab in TABS.into_iter().filter(|tab| *tab != current) {
+        for tab in QueueTab::ALL.into_iter().filter(|tab| *tab != current) {
             for pull_request in shown.tab_list(tab).iter().filter(is_named) {
                 if placed.insert(pull_request.id) {
                     targets.push(Self {
@@ -84,6 +77,7 @@ fn tab_name(tab: QueueTab) -> &'static str {
         QueueTab::Authored => "Mine",
         QueueTab::ReviewRequested => "To review",
         QueueTab::Others => "Others",
+        QueueTab::Pinned => "Pinned",
     }
 }
 
@@ -151,6 +145,29 @@ mod tests {
         assert_eq!(
             labels("octo/b#12", &lists, QueueTab::Authored),
             Vec::<String>::new()
+        );
+    }
+
+    /// A pull request only the Pinned tab shows is offered there; from the
+    /// Pinned tab, one Mine also shows is offered in Mine.
+    #[test]
+    fn offers_the_pinned_tab() {
+        let lists = QueueLists {
+            authored: vec![pull_request("a", 12)],
+            pinned: vec![pull_request("a", 12), pull_request("bb", 7)],
+            ..QueueLists::default()
+        };
+        assert_eq!(
+            labels("octo/bb#7", &lists, QueueTab::Authored),
+            ["Show octo/bb#7 in Pinned"]
+        );
+        assert_eq!(
+            labels("octo/a#12", &lists, QueueTab::Pinned),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            labels("octo/a#12", &lists, QueueTab::Others),
+            ["Show octo/a#12 in Mine"]
         );
     }
 

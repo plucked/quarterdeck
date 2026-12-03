@@ -48,12 +48,15 @@ impl ReviewQueue {
         cx.notify();
     }
 
-    /// Starts loading the avatars of the listed pull requests' authors (the
-    /// rows and the author chips show them); each is downloaded once per session.
+    /// Starts loading the avatars of the listed, opened and pinned pull
+    /// requests' authors (the rows and the author chips show them); each is
+    /// downloaded once per session.
     pub(super) fn request_author_avatars(&self, cx: &mut Context<Self>) {
-        let urls: Vec<String> = self
-            .lists()
+        let lists = self.lists();
+        let urls: Vec<String> = lists
             .iter()
+            .chain(&lists.opened)
+            .chain(&lists.pinned)
             .map(|pull_request| pull_request.author.avatar_url.clone())
             .collect();
         AvatarImages::load(cx, urls);

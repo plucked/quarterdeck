@@ -12,6 +12,7 @@ use super::fetch_queue_lists::{
 use super::github_access::GitHubAccess;
 use super::hidden_branches::without_hidden_branches;
 use super::listed_copy::{keep_known_states, listed_copy};
+use super::pinned_reread::PinnedReread;
 use super::queue_lists::QueueLists;
 use super::refresh_follow_up::RefreshFollowUp;
 use super::refresh_outcome::RefreshOutcome;
@@ -147,6 +148,8 @@ impl ReviewQueue {
                 reviewed: own.reviewed,
                 others,
                 opened: self.fetched.opened.clone(),
+                pinned: self.fetched.pinned.clone(),
+                pin_placeholders: self.fetched.pin_placeholders.clone(),
             },
             cx,
         );
@@ -162,6 +165,8 @@ impl ReviewQueue {
             reviewed: std::mem::take(&mut self.fetched.reviewed),
             others: others.pull_requests,
             opened: std::mem::take(&mut self.fetched.opened),
+            pinned: std::mem::take(&mut self.fetched.pinned),
+            pin_placeholders: std::mem::take(&mut self.fetched.pin_placeholders),
         };
         self.replace_lists(lists, cx);
         self.finish_refresh(None, others.throttle, cx);
@@ -171,7 +176,8 @@ impl ReviewQueue {
     /// back while GitHub refuses requests (`throttle`, or the failure's:
     /// until a used-up budget refills, as long as GitHub asked, or a minute
     /// when it did not say), asks what `RefreshFollowUp` says (and, when it
-    /// asks anything, re-reads an opened selection not read this session), then runs a
+    /// asks anything, re-reads an opened selection not read this session),
+    /// reads again the pins no list holds (`PinnedReread`), then runs a
     /// refresh asked for meanwhile or arms the timed one.
     fn finish_refresh(
         &mut self,
@@ -202,8 +208,9 @@ impl ReviewQueue {
         }
 
         // What to ask next: never while GitHub asks to wait, which would only fail.
+        let access = GitHubAccess::at(&self.services.github, &self.refresh_schedule, now);
         let follow_up = RefreshFollowUp::decide(
-            GitHubAccess::at(&self.services.github, &self.refresh_schedule, now),
+            access,
             outcome,
             self.selected.as_ref().map(|_| self.selection_origin),
             self.refreshed_version,
@@ -225,6 +232,10 @@ impl ReviewQueue {
                 self.reread_selected_opened(cx);
             }
         }
+
+        // The pins no fetched list holds are read again (merged ones never).
+        let pins_to_read = PinnedReread::targets(access, outcome, &self.fetched);
+        self.reread_pins(pins_to_read, cx);
 
         // A refresh asked for meanwhile runs now, unless GitHub refuses requests: then the timer runs it.
         let runs_requested =
@@ -271,12 +282,15 @@ impl ReviewQueue {
 
     /// Replaces the lists after a refresh (or a change of the hidden branch
     /// rules), keeping the selection where the pull request is still shown
-    /// (or was opened from a stack or by number). An opened pull request a
-    /// tab now shows leaves the Opened group, one a list holds without a
-    /// row stays there in the list's version (saved when that changed).
+    /// (or was opened from a stack or by number, or is pinned). An opened
+    /// pull request a tab now shows leaves the Opened group, one a list
+    /// holds without a row stays there in the list's version; a pinned one
+    /// a list holds takes the list's version (each saved when that changed).
     pub(super) fn replace_lists(&mut self, mut fetched: QueueLists, cx: &mut Context<Self>) {
         // A merge or close known here outlives a lagging list's open copy, in the rows too.
         keep_known_states(&mut fetched, &self.fetched);
+        // The pins a list holds take its copy (no request), a known merge kept.
+        let pinned_changed = fetched.reconcile_pinned();
         self.hidden_branch_rules = AppSettings::hidden_branch_rules(cx).to_vec();
         let lists = without_hidden_branches(&fetched, &self.hidden_branch_rules);
         self.fetched = fetched;
@@ -285,11 +299,18 @@ impl ReviewQueue {
             .as_ref()
             .and_then(|selected| lists.find_by_id(selected.id))
             .cloned();
-        let selection = SelectionAfterRefresh::decide(
-            self.selected.is_some(),
-            self.selection_origin,
-            refreshed.as_ref(),
-        );
+        // A pinned selection picked from a list stays selected once the lists drop it.
+        let origin = match (self.selection_origin, &self.selected) {
+            (SelectionOrigin::Listed, Some(selected)) => {
+                SelectionOrigin::of_row(&lists, selected.id)
+            }
+            (origin, _) => origin,
+        };
+        let selection =
+            SelectionAfterRefresh::decide(self.selected.is_some(), origin, refreshed.as_ref());
+        if pinned_changed {
+            self.save_pinned(cx);
+        }
         let lists_changed = self.lists != lists;
         self.lists = lists;
         // Relative date filters can change the sidebar even when GitHub returns identical lists.
@@ -316,7 +337,10 @@ impl ReviewQueue {
                     self.record_view_state(cx);
                 }
             }
-            SelectionAfterRefresh::Unchanged => self.sync_review_path(cx),
+            SelectionAfterRefresh::Unchanged => {
+                self.selection_origin = origin;
+                self.sync_review_path(cx);
+            }
             SelectionAfterRefresh::Refreshed(pull_request) => {
                 // A lagging list never undoes a merge or close known here.
                 let pull_request = match &self.selected {

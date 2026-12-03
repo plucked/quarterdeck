@@ -3,6 +3,7 @@ use qd_cache::QueueTab;
 use qd_github::{PullRequest, PullRequestBranches, PullRequestState};
 
 use super::ReviewQueue;
+use super::pin_button::{PinMark, render_pin_button};
 use super::review_verdict_badge::ReviewVerdictBadge;
 use super::sidebar_rendering::{render_meta, row_frame};
 use crate::avatar_images::Avatar;
@@ -31,6 +32,16 @@ pub(super) enum RowSource {
     /// frame and a click): a click selects it (and may re-read it), its ×
     /// takes it out of the group.
     Opened(u64),
+}
+
+/// What a pull request row marks besides its pull request.
+#[derive(Clone, Copy)]
+pub(super) struct RowMarks {
+    pub is_selected: bool,
+    /// It has a stored brief (a star says so).
+    pub has_brief: bool,
+    /// Whether it is pinned (its pin button's look).
+    pub pin: PinMark,
 }
 
 /// Where a pull request stands, as its sidebar row shows it.
@@ -86,20 +97,20 @@ impl RowState {
 /// closed or merged), its title on up to two lines, then `#number · author
 /// · age`, the viewer's review verdict, a Draft / Closed / Merged pill, and
 /// a mark when it has a stored brief, then `base ← head` once its branches
-/// are known; clicking selects it. An opened one ends in a × that takes it
-/// out of the Opened group.
+/// are known; clicking selects it. It ends in its pin button (shown on
+/// hover, always when pinned); an opened one also in a × that takes it out
+/// of the Opened group.
 pub(super) fn render_pull_request_row(
     tab: QueueTab,
     pull_request: &PullRequest,
     source: RowSource,
-    is_selected: bool,
-    has_brief: bool,
+    marks: RowMarks,
     now: i64,
     cx: &mut Context<ReviewQueue>,
 ) -> AnyElement {
     let state = RowState::of(pull_request);
     let number = pull_request.number;
-    row_frame(("pull-request", pull_request.id), is_selected)
+    row_frame(("pull-request", pull_request.id), marks.is_selected)
         .debug_selector(move || format!("queue-pull-request-{number}"))
         .flex()
         .gap_2p5()
@@ -162,10 +173,11 @@ pub(super) fn render_pull_request_row(
                                 .map(|review| ReviewVerdictBadge::new(Some(tab), review)),
                         )
                         .children(state.pill())
-                        .when(has_brief, |meta| meta.child(render_brief_mark())),
+                        .when(marks.has_brief, |meta| meta.child(render_brief_mark())),
                 )
                 .children(pull_request.branches.as_ref().map(render_branches)),
         )
+        .child(render_pin_button(pull_request.id, marks.pin, cx))
         .children(match source {
             RowSource::Shown(_) => None,
             RowSource::Opened(id) => Some(render_remove_button(id, cx)),

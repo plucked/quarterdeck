@@ -4,7 +4,6 @@ use qd_cache::PanelVisibility;
 use super::ReviewQueue;
 use super::first_result::FirstResult;
 use super::queue_row::QueueRow;
-use super::selection_origin::SelectionOrigin;
 use crate::app_commands::FindPullRequest;
 use crate::text_area::TextAreaEvent;
 
@@ -128,7 +127,8 @@ impl ReviewQueue {
             return;
         };
         self.show_tab(target.tab, cx);
-        self.select_pull_request(pull_request, SelectionOrigin::Listed, cx);
+        let origin = self.origin_of_row(pull_request.id);
+        self.select_pull_request(pull_request, origin, cx);
         self.leave_search_field(window, cx);
     }
 }

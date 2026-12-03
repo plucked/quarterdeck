@@ -5,8 +5,8 @@ use anyhow::Result;
 use gpui::{App, AsyncApp, BorrowAppContext, Global, Task};
 use qd_cache::{
     CacheTtl, ColorTheme, DiffViewSettings, FoldedGroups, HiddenBranchRule, OthersFilter,
-    PanelWidths, RepositoryOthersFilter, ReviewLayoutState, ReviewQueueViewState, ReviewScope,
-    UiStateStore, ViewedFile, WindowPlacement,
+    PanelWidths, PinnedPullRequest, RepositoryOthersFilter, ReviewLayoutState,
+    ReviewQueueViewState, ReviewScope, UiStateStore, ViewedFile, WindowPlacement,
 };
 use qd_github::RepoRef;
 
@@ -213,6 +213,24 @@ impl UiStateRecorder {
     /// Records the rules hiding pull requests by branch and schedules a write.
     pub fn record_hidden_branch_rules(cx: &mut App, rules: Vec<HiddenBranchRule>) {
         Self::record(cx, |pending| pending.hidden_branch_rules = Some(rules));
+    }
+
+    /// The pinned pull requests, in pin order; none when there are none or
+    /// they no longer read. Reads on the main thread at startup only.
+    pub fn saved_pinned_pull_requests(&self) -> Vec<PinnedPullRequest> {
+        self.store
+            .lock()
+            .pinned_pull_requests()
+            .unwrap_or_else(|error| {
+                report_unreadable::<()>("pinned pull requests", &error);
+                Vec::new()
+            })
+    }
+
+    /// Records the pinned pull requests (all of them, in pin order) and
+    /// schedules a write.
+    pub fn record_pinned_pull_requests(cx: &mut App, pins: Vec<PinnedPullRequest>) {
+        Self::record(cx, |pending| pending.pinned_pull_requests = Some(pins));
     }
 
     /// The Others filters saved before the last relaunch; none when there

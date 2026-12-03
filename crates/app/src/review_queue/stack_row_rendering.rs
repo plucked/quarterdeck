@@ -48,7 +48,7 @@ impl ReviewQueue {
                 show_review_badge: match self.tab() {
                     // A prior verdict already gives this requested layer a "Review again" badge.
                     QueueTab::ReviewRequested => is_listed && pull_request.viewer_review.is_none(),
-                    QueueTab::Authored | QueueTab::Others => {
+                    QueueTab::Authored | QueueTab::Others | QueueTab::Pinned => {
                         self.needs_review(&pull_request.repo, pull_request.number)
                     }
                 },
@@ -56,6 +56,7 @@ impl ReviewQueue {
                 viewer_review: pull_request.viewer_review,
             },
             is_selected: selected_id == Some(pull_request.id),
+            pin: None,
         }
     }
 
@@ -88,6 +89,7 @@ impl ReviewQueue {
                     .and_then(|listed| listed.viewer_review),
             },
             is_selected: self.is_selected(repo, stack_layer.number),
+            pin: None,
         }
     }
 }
@@ -126,6 +128,8 @@ pub(super) fn render_stack_header(
         (QueueTab::ReviewRequested, _) => format!("{} of {} to review", group.listed, group.size),
         (QueueTab::Others, true) => format!("{} layers · all listed", group.size),
         (QueueTab::Others, false) => format!("{} layers · {} listed", group.size, group.listed),
+        // The Pinned tab lists its pull requests flat, without stack headers.
+        (QueueTab::Pinned, _) => format!("{} layers", group.size),
     };
     let title = if group.source == super::stack_group::StackSource::GitHub {
         format!("Stack #{}", group.key.number)
@@ -308,6 +312,17 @@ pub(super) struct LayerRow {
     is_listed: bool,
     marks: LayerMarks,
     is_selected: bool,
+    /// Its pin button, when its pull request is known (an unlisted layer
+    /// only once read: selected, pinned or opened).
+    pin: Option<AnyElement>,
+}
+
+impl LayerRow {
+    /// The row with `pin`, its pin button, at its end.
+    pub(super) fn with_pin(mut self, pin: AnyElement) -> Self {
+        self.pin = Some(pin);
+        self
+    }
 }
 
 /// What a layer row marks beside its title.
@@ -375,6 +390,7 @@ pub(super) fn render_layer_row(
                 .viewer_review
                 .map(|review| ReviewVerdictBadge::new(row.is_listed.then_some(tab), review)),
         )
+        .children(row.pin)
         .into_any_element()
 }
 

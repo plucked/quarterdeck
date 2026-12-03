@@ -115,6 +115,13 @@ mod tests {
         store.put_review_queue_view_state(&selected).unwrap();
         assert_eq!(store.review_queue_view_state().unwrap(), Some(selected));
 
+        let pinned = ReviewQueueViewState {
+            tab: QueueTab::Pinned,
+            ..selected
+        };
+        store.put_review_queue_view_state(&pinned).unwrap();
+        assert_eq!(store.review_queue_view_state().unwrap(), Some(pinned));
+
         let cleared = ReviewQueueViewState::default();
         store.put_review_queue_view_state(&cleared).unwrap();
         assert_eq!(store.review_queue_view_state().unwrap(), Some(cleared));

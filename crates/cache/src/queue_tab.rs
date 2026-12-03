@@ -10,10 +10,18 @@ pub enum QueueTab {
     ReviewRequested,
     /// Others' open pull requests in the watched repositories.
     Others,
+    /// The pull requests the viewer pinned, in the order they were pinned.
+    Pinned,
 }
 
 impl QueueTab {
-    const ALL: [Self; 3] = [Self::Authored, Self::ReviewRequested, Self::Others];
+    /// Every tab, in the order the queue shows them.
+    pub const ALL: [Self; 4] = [
+        Self::Authored,
+        Self::ReviewRequested,
+        Self::Others,
+        Self::Pinned,
+    ];
 
     /// The cached list the tab shows.
     pub fn list_key(self) -> PullRequestListKey {
@@ -21,6 +29,7 @@ impl QueueTab {
             Self::Authored => PullRequestListKey::AUTHORED,
             Self::ReviewRequested => PullRequestListKey::REVIEW_REQUESTED,
             Self::Others => PullRequestListKey::OTHERS,
+            Self::Pinned => PullRequestListKey::PINNED,
         }
     }
 
@@ -30,6 +39,7 @@ impl QueueTab {
             Self::Authored => "authored",
             Self::ReviewRequested => "review_requested",
             Self::Others => "others",
+            Self::Pinned => "pinned",
         }
     }
 

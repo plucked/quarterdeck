@@ -23,13 +23,14 @@ pub fn listed_copy(known: &PullRequest, listed: &PullRequest) -> PullRequest {
 }
 
 /// `lists` (just fetched) with each pull request also known from `known`
-/// (the lists before, the opened ones included) as [`listed_copy`] keeps
+/// (the lists before, the opened and pinned ones included) as [`listed_copy`] keeps
 /// it: a pull request merged or closed here shows so in its row too while
 /// GitHub's search still lists it open. No request.
 pub fn keep_known_states(lists: &mut QueueLists, known: &QueueLists) {
     let known_by_id: HashMap<u64, &PullRequest> = known
         .iter()
         .chain(&known.opened)
+        .chain(&known.pinned)
         .map(|pull_request| (pull_request.id, pull_request))
         .collect();
     let regular_lists = [

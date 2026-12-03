@@ -11,6 +11,8 @@ pub enum SavedSelectionLookup<'lists> {
     Listed(&'lists PullRequest),
     /// Among those opened by number or link: restored as opened.
     Opened(&'lists PullRequest),
+    /// Only among the pinned ones (and read, not a placeholder): restored as pinned.
+    Pinned(&'lists PullRequest),
     /// In no list, at launch: it may be cached on its own (a stack layer
     /// opened from the map), so the cache is asked.
     CachedAlone,
@@ -19,16 +21,22 @@ pub enum SavedSelectionLookup<'lists> {
 }
 
 impl<'lists> SavedSelectionLookup<'lists> {
-    /// Looks for pull request `id` in `lists`, then (at launch only)
-    /// leaves it to the cache.
+    /// Looks for pull request `id` in `lists`, the opened ones, the pinned
+    /// ones, then (at launch only) leaves it to the cache.
     pub fn find(lists: &'lists QueueLists, id: u64, phase: RestorePhase) -> Self {
         let listed = lists.find_by_id(id);
         let opened = lists.find_opened(id);
-        match (listed, opened, phase) {
-            (Some(listed), _, _) => Self::Listed(listed),
-            (None, Some(opened), _) => Self::Opened(opened),
-            (None, None, RestorePhase::Cached) => Self::CachedAlone,
+        // A pin not read yet (its cached row went) is nothing to show.
+        let pinned = lists
+            .find_pinned(id)
+            .filter(|_| !lists.is_pin_placeholder(id));
+        match (listed, opened, pinned, phase) {
+            (Some(listed), _, _, _) => Self::Listed(listed),
+            (None, Some(opened), _, _) => Self::Opened(opened),
+            (None, None, Some(pinned), _) => Self::Pinned(pinned),
+            (None, None, None, RestorePhase::Cached) => Self::CachedAlone,
             (
+                None,
                 None,
                 None,
                 RestorePhase::Refreshing | RestorePhase::Refreshed | RestorePhase::Unavailable,
@@ -101,6 +109,22 @@ mod tests {
             assert_eq!(
                 SavedSelectionLookup::find(&lists, 2, phase),
                 SavedSelectionLookup::Opened(&lists.opened[0])
+            );
+        }
+    }
+
+    /// A saved selection only the pins hold (merged, say) is restored as
+    /// pinned in every phase.
+    #[test]
+    fn pinned_selection_is_found_pinned() {
+        let lists = QueueLists {
+            pinned: vec![pull_request(4, PullRequestState::Merged)],
+            ..QueueLists::default()
+        };
+        for phase in [RestorePhase::Cached, RestorePhase::Refreshed] {
+            assert_eq!(
+                SavedSelectionLookup::find(&lists, 4, phase),
+                SavedSelectionLookup::Pinned(&lists.pinned[0])
             );
         }
     }

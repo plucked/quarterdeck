@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use qd_cache::{
     CacheTtl, ColorTheme, DiffViewSettings, FoldedGroups, HiddenBranchRule, OthersFilter,
-    ReviewLayoutState, ReviewQueueViewState, ReviewScope, ViewedFile, WindowPlacement,
+    PinnedPullRequest, ReviewLayoutState, ReviewQueueViewState, ReviewScope, ViewedFile,
+    WindowPlacement,
 };
 use qd_github::RepoRef;
 
@@ -25,6 +26,7 @@ pub struct PendingUiState {
     pub folded_groups: Option<FoldedGroups>,
     pub watched_repositories: Option<Vec<RepoRef>>,
     pub hidden_branch_rules: Option<Vec<HiddenBranchRule>>,
+    pub pinned_pull_requests: Option<Vec<PinnedPullRequest>>,
     /// The latest Others filter of each repository changed.
     pub others_filters: HashMap<RepoRef, OthersFilter>,
 }
@@ -57,6 +59,7 @@ impl PendingUiState {
             && self.folded_groups.is_none()
             && self.watched_repositories.is_none()
             && self.hidden_branch_rules.is_none()
+            && self.pinned_pull_requests.is_none()
             && self.others_filters.is_empty()
     }
 
@@ -102,6 +105,12 @@ impl PendingUiState {
             report_failed_write(
                 "the hidden branch rules",
                 store.put_hidden_branch_rules(rules),
+            );
+        }
+        if let Some(pins) = &self.pinned_pull_requests {
+            report_failed_write(
+                "the pinned pull requests",
+                store.put_pinned_pull_requests(pins),
             );
         }
         for (repo, filter) in &self.others_filters {

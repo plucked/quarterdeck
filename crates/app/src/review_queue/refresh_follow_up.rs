@@ -48,7 +48,8 @@ impl RefreshFollowUp {
                     SelectionOrigin::Listed
                     | SelectionOrigin::StackLayer
                     | SelectionOrigin::Finished
-                    | SelectionOrigin::Opened,
+                    | SelectionOrigin::Opened
+                    | SelectionOrigin::Pinned,
                 ),
                 RefreshedVersion::Unchanged,
             ) => Self::StacksAndShownRevision,
@@ -61,11 +62,12 @@ mod tests {
     use super::*;
 
     /// Every origin.
-    const ORIGINS: [SelectionOrigin; 4] = [
+    const ORIGINS: [SelectionOrigin; 5] = [
         SelectionOrigin::Listed,
         SelectionOrigin::StackLayer,
         SelectionOrigin::Finished,
         SelectionOrigin::Opened,
+        SelectionOrigin::Pinned,
     ];
 
     /// Every origin re-checks a selection whose version the refresh did not

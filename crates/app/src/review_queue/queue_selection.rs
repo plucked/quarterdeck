@@ -29,12 +29,17 @@ impl PendingRestore {
 
 impl ReviewQueue {
     /// Selects the pull request of the shown list at `index` for the user:
-    /// shows it from the top and records the new selection.
+    /// shows it from the top and records the new selection (as pinned when
+    /// only the pins hold it). A pin not read yet is not selectable.
     pub(super) fn select(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(pull_request) = self.shown_list().get(index).cloned() else {
             return;
         };
-        self.select_pull_request(pull_request, SelectionOrigin::Listed, cx);
+        if self.lists.is_pin_placeholder(pull_request.id) {
+            return;
+        }
+        let origin = self.origin_of_row(pull_request.id);
+        self.select_pull_request(pull_request, origin, cx);
     }
 
     /// Selects `pull_request` for the user, unless it is already selected.
@@ -54,6 +59,7 @@ impl ReviewQueue {
         self.layer_error = None;
         self.opening = None;
         self.open_error = None;
+        self.pin_notice = None;
         self.set_selected(Some(pull_request), origin, None, cx);
         self.scroll_to_selection();
         self.record_view_state(cx);
@@ -129,7 +135,7 @@ impl ReviewQueue {
     }
 
     /// Matches the selection saved before the relaunch: in the lists, among
-    /// the opened ones, or at launch also among cached pull requests in no
+    /// the opened ones, the pinned ones, or at launch also among cached pull requests in no
     /// list (a stack layer opened from the map). Selects it with its scroll position, keeps
     /// waiting for the refreshed lists, or drops it.
     pub(super) fn restore_selection(&mut self, phase: RestorePhase, cx: &mut Context<Self>) {
@@ -143,6 +149,9 @@ impl ReviewQueue {
                 }
                 SavedSelectionLookup::Opened(opened) => {
                     (Some(opened.clone()), SelectionOrigin::Opened)
+                }
+                SavedSelectionLookup::Pinned(pinned) => {
+                    (Some(pinned.clone()), SelectionOrigin::Pinned)
                 }
                 SavedSelectionLookup::CachedAlone => (
                     self.services

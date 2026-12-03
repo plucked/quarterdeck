@@ -10,17 +10,18 @@ A fast native macOS app for reviewing GitHub pull requests: the ones you opened 
 - Your previous selection is restored when available. Otherwise, startup opens **Mine** and selects its first stack, or its first standalone pull request when there are no stacks.
 
 **Your review queue**
-- Three lists: **Mine** (pull requests you opened), **To review** (open PRs with a pending request for you personally, including repeat requests) and **Others** (everyone else's open pull requests in repositories you choose), with counts.
+- Four lists: **Mine** (pull requests you opened), **To review** (open PRs with a pending request for you personally, including repeat requests), **Others** (everyone else's open pull requests in repositories you choose) and **Pinned** (the ones you pinned), with counts.
+- Pin the pull requests you are working on to keep them in one place: hover any row (in any tab, the Opened group or a stack) and click its pin, or select one and press P. The **Pinned** tab (⌘4) lists them in the order you pinned them, merged and closed ones too, until you unpin them (the pin again, or P). Up to 20 at a time; at 20, unpin one first. Pins are kept across launches and survive Settings → GitHub → Clear cache; each refresh brings them up to date (one request per pinned pull request no other list holds, none for merged ones). With a combined stack review open, P pins the selected layer.
 - PRs are grouped by repository and stack. GitHub stacks and PRs linked by matching base and head branches share the same queue rows. A single chain reads straight down from base to tip. When a parent has multiple children, the rail forks and siblings align at the same depth. **To review** shows the whole stack when any layer needs your review. Other layers are dimmed and can still be opened. Only pending requests count toward the tab total. Groups fold, and stay folded across launches.
 - Each row shows whether it is a draft, its number, author, how long ago it changed, the branch it goes into and the one it comes from (`main ← feat/login`), and how you last reviewed it: a green check (approved), a red cross (changes requested), a ring with … (commented) or a dash (your review was dismissed); hover it for the words. A pending request on a PR you previously reviewed is labeled **Review again**. Requested stack layers carry a **Review** or **Review again** badge.
-- Search the queue from the field under the tabs (⌘K): type words of a title, author, branch or repository, or a number (`#123` or `123`). Every word has to match. All three tabs narrow at once, and their counts show where the matches are. When one layer of a stack matches, the whole stack stays in view with the other layers dimmed. Escape clears the search (press it again to leave the field), and Return opens the first match. Searching never changes what is open on the right, and opens folded groups for as long as you search.
+- Search the queue from the field under the tabs (⌘K): type words of a title, author, branch or repository, or a number (`#123` or `123`). Every word has to match. All four tabs narrow at once, and their counts show where the matches are. When one layer of a stack matches, the whole stack stays in view with the other layers dimmed. Escape clears the search (press it again to leave the field), and Return opens the first match. Searching never changes what is open on the right, and opens folded groups for as long as you search.
 - Open any pull request by number or link, merged and closed ones too: type `owner/name#123`, paste its GitHub link (`…/pull/123/files` and comment links work too), or type a number to get an **Open owner/name#123** row for each repository you know. Links pasted from chat with brackets, quotes or a trailing full stop work too. If your queue already shows that pull request, the search just finds it, and Return opens exactly that one (not a longer number that also matches); when it is in another tab, a **Show owner/name#123 in To review** row says so at the top, and Return goes there. After Return, the keys go back to the review, so `]`, `v` and the like work at once. Opened pull requests stay in an **Opened** group at the top of every tab (the 20 most recent, kept across launches). Merged and closed ones are marked as such, and a pull request you merge or close in Quarterdeck keeps saying so even while GitHub's search still lists it as open. Remove one with its ×. When one of them shows up in a tab after a refresh, it moves there; one you reviewed stays in Opened, as no tab lists it. Quarterdeck has no list of recently merged pull requests, because keeping one current would cost GitHub search requests on every refresh. Open the ones you need by number.
 - Refreshes on its own (at launch, every 5 minutes, and when you come back to the window after a while) or with ⌘R. Each refresh also checks whether the open pull request got new commits (free when nothing changed), whether you opened it from a list, a stack or just merged it, and reloads its files when it did. An unchanged review keeps your scroll position, file search and folded files.
 
 **Following other people's work**
 - Choose repositories in Settings → Repositories (type `owner/name` or paste a GitHub link, or pick one your queue already has), and the Others tab lists their open pull requests that you did not open.
 - Each repository has its own filter, opened from the button on its header: hide drafts, hide the ones already asking for your review, only those updated in the last 7 or 30 days, and labels (with their GitHub colors) and authors (with their avatars) as chips (click to show only those, ⌥-click to hide), with counts that say what each chip would show; chips that would show nothing are left out. Filters are kept, and the header shows `4 / 12` while one narrows the list.
-- Hide pull requests by branch in all three lists at once (Settings → Filters): add a pattern such as `feat/legacy-*` (`*` matches anything, `?` one character) and pick whether it looks at the branch a pull request comes from, the one it goes into, or either.
+- Hide pull requests by branch in Mine, To review and Others at once (pinned ones stay) (Settings → Filters): add a pattern such as `feat/legacy-*` (`*` matches anything, `?` one character) and pick whether it looks at the branch a pull request comes from, the one it goes into, or either.
 
 **Stacked pull requests**
 - Review one layer or combine the path from the lowest unmerged ancestor through the selected PR. Sibling branches stay outside that diff. At a fork, choose the next child in the sidebar.
@@ -150,7 +151,7 @@ bacon
 
 | Keys | Action |
 |---|---|
-| ⌘1 / ⌘2 / ⌘3 | Mine / To review / Others |
+| ⌘1 / ⌘2 / ⌘3 / ⌘4 | Mine / To review / Others / Pinned |
 | ⌘R | Refresh |
 | ⌘F | Find in the diff (every shown file) |
 | ⌘K | Search the queue, or open a pull request by number or link (in a comment editor: insert a link) |
@@ -160,6 +161,7 @@ bacon
 | v | Mark the current file viewed and go to the next |
 | } / { | Next / previous stack layer |
 | c | Layer ↔ combined stack review |
+| p | Pin or unpin the selected pull request |
 | ⌘B | Show or hide the side panel |
 | ⌃⌘S | Show or hide the sidebar |
 | ⇧⌘F | Toggle Focus Mode |

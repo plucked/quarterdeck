@@ -1,12 +1,15 @@
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, list, prelude::*, px};
 use qd_cache::QueueTab;
+use qd_github::PullRequest;
 
 use super::ReviewQueue;
 use super::others_filter_rendering::{render_filter_button, render_others_empty_state};
-use super::pull_request_row_rendering::{RowSource, render_pull_request_row};
+use super::pin_button::{PinMark, render_pin_button};
+use super::pull_request_row_rendering::{RowMarks, RowSource, render_pull_request_row};
 use super::queue_row::QueueRow;
 use super::refresh_status::RefreshStatus;
 use super::repo_group::RepoGroup;
+use super::stack_key::StackKey;
 use super::stack_row_rendering::{on_layer_click, render_layer_row, render_stack_header};
 use crate::controls::{
     FoldChevron, FoldState, NumberFlow, Pill, PillStyle, PulsingStatus, RepoMonogram, ResizeEdge,
@@ -16,6 +19,8 @@ use crate::display_text::unix_now;
 use crate::scrollbar::{ScrollbarTarget, VerticalScrollbar};
 use crate::theme;
 
+/// The hover group of a sidebar row: hovering the row shows its pin button.
+pub(super) const QUEUE_ROW_GROUP: &str = "queue-row";
 /// How narrow and how wide the sidebar can be dragged.
 const MIN_SIDEBAR_WIDTH: f32 = 240.;
 const MAX_SIDEBAR_WIDTH: f32 = 720.;
@@ -82,7 +87,7 @@ impl ReviewQueue {
         )
     }
 
-    /// The Mine / To review / Others tabs atop the list, the search field,
+    /// The Mine / To review / Others / Pinned tabs atop the list, the search field,
     /// and what is going on (refreshing, opening a layer or a pull request,
     /// a failure) while it lasts.
     fn render_sidebar_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -106,13 +111,15 @@ impl ReviewQueue {
             .children(status.map(|line| div().px_3().child(line)))
     }
 
-    /// The Mine / To review / Others tabs with their counts (Others: those its
-    /// filters show; each tab's matches while a search is typed).
+    /// The Mine / To review / Others / Pinned tabs with their counts
+    /// (Others: those its filters show; each tab's matches while a search
+    /// is typed).
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tab = self.tab();
         let authored = self.tab_count(QueueTab::Authored);
         let review_requested = self.tab_count(QueueTab::ReviewRequested);
         let others = self.tab_count(QueueTab::Others);
+        let pinned = self.tab_count(QueueTab::Pinned);
         let queue = cx.entity().downgrade();
         let show_tab = |tab| view_option(&queue, tab, ReviewQueue::show_tab);
         SegmentedControl::new("queue-tabs")
@@ -132,11 +139,19 @@ impl ReviewQueue {
                 tab == QueueTab::Others,
                 show_tab(QueueTab::Others),
             )
+            .option(
+                format!("Pinned  {pinned}"),
+                tab == QueueTab::Pinned,
+                show_tab(QueueTab::Pinned),
+            )
     }
 
-    /// The refresh state, an opening pull request or stack layer, or why
-    /// one did not open.
+    /// The refresh state, an opening pull request or stack layer, why one
+    /// did not open, or why a pin was refused.
     fn render_status_line(&self) -> Option<AnyElement> {
+        if let Some(notice) = self.pin_notice() {
+            return Some(render_error_status(notice.clone()));
+        }
         if let Some(target) = self.opening_target() {
             return Some(
                 PulsingStatus::new(
@@ -192,48 +207,22 @@ impl ReviewQueue {
             QueueRow::NothingShown(repo) => self.render_nothing_shown(repo, cx),
             QueueRow::PullRequest(list_index) => {
                 let pull_request = self.shown_list().get(*list_index)?;
+                if self.tab() == QueueTab::Pinned
+                    && self.lists().is_pin_placeholder(pull_request.id)
+                {
+                    return Some(Self::render_pin_placeholder_row(pull_request, cx));
+                }
                 render_pull_request_row(
                     self.tab(),
                     pull_request,
                     RowSource::Shown(*list_index),
-                    selected_id == Some(pull_request.id),
-                    self.has_brief(&pull_request.repo, pull_request.number),
+                    self.row_marks(pull_request, selected_id),
                     now,
                     cx,
                 )
             }
             QueueRow::Layer { key, entry, listed } => {
-                let tree = self.trees.group(key)?;
-                let node = tree.entries.get(*entry)?;
-                let number = node.number;
-                let pull_request = listed
-                    .and_then(|index| self.shown_list().get(index))
-                    .or_else(|| self.lists().find_by_number(&key.repo, number));
-                let row = if let Some(pull_request) = pull_request {
-                    self.listed_layer_row(pull_request, selected_id, listed.is_some())
-                } else {
-                    let (native, index) = node.native.as_ref()?;
-                    self.other_layer_row(&key.repo, self.stack(native)?.layers.get(*index)?)
-                };
-                let repo = key.repo.clone();
-                let on_click = on_layer_click(
-                    repo.clone(),
-                    number,
-                    move |queue, cx| queue.open_tree_layer(&repo, number, cx),
-                    cx,
-                );
-                let on_path = self
-                    .selected_pull_request()
-                    .is_some_and(|selected| self.trees.on_path(key, *entry, selected));
-                render_layer_row(
-                    self.tab(),
-                    row,
-                    &node.rail,
-                    tree.max_depth,
-                    on_path,
-                    tree.parent_hint(*entry),
-                    on_click,
-                )
+                self.render_layer_queue_row(key, *entry, *listed, selected_id, cx)?
             }
             QueueRow::StackHeader(group) => render_stack_header(index, group, self.tab(), cx),
             QueueRow::TabTarget(target_index) => {
@@ -254,13 +243,13 @@ impl ReviewQueue {
                     self.tab(),
                     pull_request,
                     RowSource::Opened(pull_request.id),
-                    selected_id == Some(pull_request.id),
-                    self.has_brief(&pull_request.repo, pull_request.number),
+                    self.row_marks(pull_request, selected_id),
                     now,
                     cx,
                 )
             }
             QueueRow::NoMatches => self.render_no_matches(),
+            QueueRow::PinnedHint => Self::render_pinned_hint(),
         };
         // Inset from the sidebar's edges; the row keeps the full width inside
         // (`w_full`: the list's width bounds it, so wrapping content such as
@@ -285,6 +274,70 @@ impl ReviewQueue {
     }
 }
 
+impl ReviewQueue {
+    /// Row of stack layer `entry` of the tree `key` (`listed`: its index in
+    /// the shown list): its rail, title, marks and, when its pull request
+    /// is known, its pin button; `None` when the tree or layer is gone.
+    fn render_layer_queue_row(
+        &self,
+        key: &StackKey,
+        entry: usize,
+        listed: Option<usize>,
+        selected_id: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let tree = self.trees.group(key)?;
+        let node = tree.entries.get(entry)?;
+        let number = node.number;
+        let pull_request = listed
+            .and_then(|index| self.shown_list().get(index))
+            .or_else(|| self.lists().find_by_number(&key.repo, number));
+        let row = if let Some(pull_request) = pull_request {
+            self.listed_layer_row(pull_request, selected_id, listed.is_some())
+        } else {
+            let (native, index) = node.native.as_ref()?;
+            self.other_layer_row(&key.repo, self.stack(native)?.layers.get(*index)?)
+        };
+        // A layer whose pull request is known can be pinned from its row.
+        let row = match self.known_pull_request_by_number(&key.repo, number) {
+            Some(known) => {
+                let mark = PinMark::of(self.lists().find_pinned(known.id));
+                row.with_pin(render_pin_button(known.id, mark, cx).into_any_element())
+            }
+            None => row,
+        };
+        let repo = key.repo.clone();
+        let on_click = on_layer_click(
+            repo.clone(),
+            number,
+            move |queue, cx| queue.open_tree_layer(&repo, number, cx),
+            cx,
+        );
+        let on_path = self
+            .selected_pull_request()
+            .is_some_and(|selected| self.trees.on_path(key, entry, selected));
+        let row_element = render_layer_row(
+            self.tab(),
+            row,
+            &node.rail,
+            tree.max_depth,
+            on_path,
+            tree.parent_hint(entry),
+            on_click,
+        );
+        Some(row_element)
+    }
+
+    /// What `pull_request`'s row marks: the selection, a stored brief, its pin.
+    fn row_marks(&self, pull_request: &PullRequest, selected_id: Option<u64>) -> RowMarks {
+        RowMarks {
+            is_selected: selected_id == Some(pull_request.id),
+            has_brief: self.has_brief(&pull_request.repo, pull_request.number),
+            pin: PinMark::of(self.lists().find_pinned(pull_request.id)),
+        }
+    }
+}
+
 /// A failure in the header.
 fn render_error_status(text: SharedString) -> AnyElement {
     div()
@@ -295,13 +348,14 @@ fn render_error_status(text: SharedString) -> AnyElement {
 }
 
 /// A row's frame (placed inset by the list): rounded corners, a hover tint
-/// and the selection.
+/// and the selection; its hover shows the row's pin button.
 pub(super) fn row_frame(
     id: impl Into<gpui::ElementId>,
     is_selected: bool,
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .group(QUEUE_ROW_GROUP)
         .px_2()
         .py_2()
         .rounded_lg()

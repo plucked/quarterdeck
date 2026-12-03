@@ -21,7 +21,8 @@ fn is_hidden_by_branch(rules: &[HiddenBranchRule], pull_request: &PullRequest) -
 }
 
 /// `lists` without the pull requests `rules` hide, in every tab; the opened
-/// ones were asked for by name, so the rules leave them.
+/// ones were asked for by name and the pinned ones chosen by hand, so the
+/// rules leave them.
 pub fn without_hidden_branches(lists: &QueueLists, rules: &[HiddenBranchRule]) -> QueueLists {
     let keep = |list: &[PullRequest]| -> Vec<PullRequest> {
         list.iter()
@@ -35,6 +36,8 @@ pub fn without_hidden_branches(lists: &QueueLists, rules: &[HiddenBranchRule]) -
         reviewed: keep(&lists.reviewed),
         others: keep(&lists.others),
         opened: lists.opened.clone(),
+        pinned: lists.pinned.clone(),
+        pin_placeholders: lists.pin_placeholders.clone(),
     }
 }
 
@@ -175,6 +178,7 @@ mod tests {
             reviewed: vec![pull_request("feat/w", "main")],
             others: vec![pull_request("chore/a", "feat/x")],
             opened: vec![pull_request("feat/v", "main")],
+            ..QueueLists::default()
         };
         let shown = without_hidden_branches(&lists, &[rule("feat/*", BranchSide::Either)]);
         assert_eq!(shown.authored.len(), 1);

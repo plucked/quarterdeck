@@ -121,7 +121,8 @@ impl ReviewQueue {
     fn carry_out_opening(&mut self, plan: OpeningPlan, cx: &mut Context<Self>) {
         match plan {
             OpeningPlan::SelectShown(pull_request) => {
-                self.select_pull_request(pull_request, SelectionOrigin::Listed, cx);
+                let origin = self.origin_of_row(pull_request.id);
+                self.select_pull_request(pull_request, origin, cx);
             }
             OpeningPlan::SelectOpened(id) => self.select_opened(id, cx),
             OpeningPlan::Add(pull_request) => {

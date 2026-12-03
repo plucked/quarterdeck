@@ -54,7 +54,8 @@ impl FirstResult {
                     | QueueRow::TabTarget(_)
                     | QueueRow::OpenTarget(_)
                     | QueueRow::OpenedHeader { .. }
-                    | QueueRow::NoMatches => return None,
+                    | QueueRow::NoMatches
+                    | QueueRow::PinnedHint => return None,
                 };
                 Some((result, pull_request_at(row)?))
             })

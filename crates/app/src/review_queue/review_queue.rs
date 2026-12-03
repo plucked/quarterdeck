@@ -6,8 +6,8 @@ use gpui::{
     Subscription, Task, Window, div, prelude::*, px,
 };
 use qd_cache::{
-    BriefIndex, FoldedGroups, HiddenBranchRule, PanelVisibility, QueueTab, RepositoryOthersFilter,
-    ReviewQueueViewState,
+    BriefIndex, FoldedGroups, HiddenBranchRule, PanelVisibility, PinnedPullRequest, QueueTab,
+    RepositoryOthersFilter, ReviewQueueViewState,
 };
 use qd_github::{PullRequest, PullRequestStack, RepoRef};
 
@@ -70,6 +70,7 @@ struct SavedQueueState {
     view_state: ReviewQueueViewState,
     folded_groups: FoldedGroups,
     others_filters: Vec<RepositoryOthersFilter>,
+    pins: Vec<PinnedPullRequest>,
 }
 
 impl SavedQueueState {
@@ -81,14 +82,16 @@ impl SavedQueueState {
             view_state: recorder.saved_review_queue_view_state().unwrap_or_default(),
             folded_groups: recorder.saved_folded_groups(),
             others_filters: recorder.saved_others_filters(),
+            pins: recorder.saved_pinned_pull_requests(),
         }
     }
 }
 
 /// The main view: the viewer's own pull requests, those that request their
-/// review, and others' in the watched repositories on
-/// the left (the Mine, To review and Others tabs, grouped by repository and
-/// stack), and the selected one in a [`PullRequestDetail`] on the right.
+/// review, others' in the watched repositories and the pinned ones on the
+/// left (the Mine, To review, Others and Pinned tabs, the first three
+/// grouped by repository and stack), and the selected one in a
+/// [`PullRequestDetail`] on the right.
 ///
 /// The lists are shown from the cache at once and refreshed from GitHub in
 /// the background: at launch, on cmd-r, on a timer after each refresh and
@@ -142,6 +145,13 @@ pub struct ReviewQueue {
     pub(super) opened_row_clicks: usize,
     /// The last write of the opened list to the cache (each waits for the one before).
     pub(super) opened_write_task: Option<Task<()>>,
+    /// The last write of the pinned rows to the cache (each waits for the one before).
+    pub(super) pinned_write_task: Option<Task<()>>,
+    /// The read of the pins no list holds, after a refresh.
+    pub(super) pinned_read_task: Option<Task<()>>,
+    /// Why the last pin was refused (the cap), until the pins change or
+    /// another pull request is selected.
+    pub(super) pin_notice: Option<SharedString>,
     pub(super) trees: QueueTrees,
     /// The repositories and stacks folded in the sidebar.
     collapsed: CollapsedGroups,
@@ -202,20 +212,25 @@ impl ReviewQueue {
         let activation_subscription =
             cx.observe_window_activation(window, Self::on_window_activation_changed);
 
-        // The cache is local and small, so it is read synchronously at startup.
-        let (lists, refresh_status) = match read_cached_lists(&services.cache) {
+        // What was saved before the relaunch: the tab, selection, folds, widths, filters, pins.
+        let saved = SavedQueueState::read(cx);
+
+        // The cache is local and small, so it is read synchronously at
+        // startup; the pins are kept even when it cannot be read (as placeholders).
+        let (lists, refresh_status) = match read_cached_lists(&services.cache, &saved.pins) {
             Ok(lists) => (lists, RefreshStatus::Idle),
-            Err(error) => (
-                QueueLists::default(),
-                RefreshStatus::Failed(format!("cache: {error:#}").into()),
-            ),
+            Err(error) => {
+                let mut lists = QueueLists::default();
+                lists.restore_pinned(&saved.pins, |_| None);
+                (
+                    lists,
+                    RefreshStatus::Failed(format!("cache: {error:#}").into()),
+                )
+            }
         };
 
         // The cached layers of the listed stacks; local and small, read at startup.
         let stacks = read_cached_stacks(&services.cache, &lists);
-
-        // What was saved before the relaunch: the tab, selection, folds, widths, filters.
-        let saved = SavedQueueState::read(cx);
 
         // The detail pane reports its scrolling (to save it) and the layers it opens.
         let detail = cx.new(|cx| PullRequestDetail::new(services.clone(), cx));
@@ -257,6 +272,9 @@ impl ReviewQueue {
             #[cfg(test)]
             opened_row_clicks: 0,
             opened_write_task: None,
+            pinned_write_task: None,
+            pinned_read_task: None,
+            pin_notice: None,
             collapsed: CollapsedGroups::from_saved(saved.folded_groups),
             search_collapsed: CollapsedGroups::default(),
             selected: None,
@@ -578,11 +596,17 @@ impl ReviewQueue {
                 self.shown_folds(),
                 &self.trees,
             ),
+            QueueTab::Pinned => QueueRow::build_pinned(&shown),
         });
 
-        // A query with nothing at all to show in this tab says so.
-        if !self.search.query().is_empty() && rows.is_empty() {
+        // A query with nothing at all to show in this tab says so; an empty
+        // Pinned tab says how to pin.
+        let is_searching = !self.search.query().is_empty();
+        if is_searching && rows.is_empty() {
             rows.push(QueueRow::NoMatches);
+        }
+        if !is_searching && self.tab == QueueTab::Pinned && self.lists.pinned.is_empty() {
+            rows.push(QueueRow::PinnedHint);
         }
         self.rows = rows;
         self.queue_list.reset(self.rows.len());
@@ -695,6 +719,8 @@ impl Render for ReviewQueue {
             .on_action(cx.listener(Self::on_show_authored))
             .on_action(cx.listener(Self::on_show_review_requested))
             .on_action(cx.listener(Self::on_show_others))
+            .on_action(cx.listener(Self::on_show_pinned))
+            .on_action(cx.listener(Self::on_toggle_pin))
             .on_action(cx.listener(Self::on_find_in_diff))
             .on_action(cx.listener(Self::on_find_pull_request))
             .on_action(cx.listener(Self::on_next_file))

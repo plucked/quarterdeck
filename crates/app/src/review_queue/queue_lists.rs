@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use qd_github::{PullRequest, RepoRef};
 
 /// The queue's lists: the viewer's own pull requests, those that request
@@ -5,9 +7,11 @@ use qd_github::{PullRequest, RepoRef};
 /// viewer off the requested reviewers once a review is in), others' in the
 /// watched repositories (before their filters), and those the viewer
 /// opened by number or link (any state; shown atop every tab, ruled by
-/// `opened_pull_requests.rs`). A pull request can be in more than one of
-/// the first four; after a refresh, `opened` holds none a tab shows
-/// (`ShownPullRequests`).
+/// `opened_pull_requests.rs`), and those the viewer pinned (any state, the
+/// Pinned tab, in pin order; ruled by `pinned_pull_requests.rs`). A pull
+/// request can be in more than one of the first four, and pinned too;
+/// after a refresh, `opened` holds none a tab shows (`ShownPullRequests`),
+/// so none pinned.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct QueueLists {
     pub authored: Vec<PullRequest>,
@@ -15,6 +19,11 @@ pub struct QueueLists {
     pub reviewed: Vec<PullRequest>,
     pub others: Vec<PullRequest>,
     pub opened: Vec<PullRequest>,
+    pub pinned: Vec<PullRequest>,
+    /// The ids of the pins whose pull request is not known yet (its cached
+    /// row was gone at launch): their entry in `pinned` is a placeholder
+    /// made from the pin, until a list's copy or a read replaces it.
+    pub pin_placeholders: HashSet<u64>,
 }
 
 impl QueueLists {
@@ -24,7 +33,7 @@ impl QueueLists {
     }
 
     /// Every pull request of the regular lists: authored, review requested,
-    /// reviewed, then others (not the opened ones).
+    /// reviewed, then others (not the opened or pinned ones).
     pub fn iter(&self) -> impl Iterator<Item = &PullRequest> {
         self.authored
             .iter()

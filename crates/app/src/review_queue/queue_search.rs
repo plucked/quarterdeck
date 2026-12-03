@@ -34,8 +34,8 @@ impl SearchedLists<'_> {
     }
 
     /// The repositories a bare number may be in: the shown tab's, then the
-    /// other lists', the opened ones' and the watched ones, each once (a
-    /// name differing only in case is the same repository).
+    /// other lists', the opened and pinned ones' and the watched ones, each
+    /// once (a name differing only in case is the same repository).
     fn known_repositories(&self) -> Vec<&RepoRef> {
         let lists = self.shown.lists;
         let tab_repositories = self
@@ -46,6 +46,7 @@ impl SearchedLists<'_> {
         let listed_repositories = lists
             .iter()
             .chain(&lists.opened)
+            .chain(&lists.pinned)
             .map(|pull_request| &pull_request.repo);
         let mut known: Vec<&RepoRef> = Vec::new();
         for repo in tab_repositories
@@ -146,6 +147,7 @@ impl QueueSearch {
             authored: matching(searched.shown.tab_list(QueueTab::Authored)),
             review_requested: matching(searched.shown.tab_list(QueueTab::ReviewRequested)),
             others: matching(searched.shown.tab_list(QueueTab::Others)),
+            pinned: matching(searched.shown.tab_list(QueueTab::Pinned)),
         });
 
         // The opened ones that match (all of them without a query), and

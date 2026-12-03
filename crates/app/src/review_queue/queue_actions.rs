@@ -6,8 +6,8 @@ use super::ReviewQueue;
 use super::selection_origin::SelectionOrigin;
 use crate::app_commands::{
     FindInDiff, MarkViewedAndNext, NextFile, NextLayer, PreviousFile, PreviousLayer, Refresh,
-    ShowAuthored, ShowOthers, ShowReviewRequested, ToggleFileTree, ToggleSidebar,
-    ToggleStackReview,
+    ShowAuthored, ShowOthers, ShowPinned, ShowReviewRequested, ToggleFileTree, TogglePin,
+    ToggleSidebar, ToggleStackReview,
 };
 use crate::pull_request_detail::{DetailEvent, PullRequestDetail};
 
@@ -40,7 +40,8 @@ impl ReviewQueue {
     /// A merge or close done here finished, maybe after another pull
     /// request was picked meanwhile (a merge is followed for minutes): pull
     /// request `id` takes the new state and `finished_at` as its
-    /// `updated_at` wherever it is known (its rows, its Opened copy (saved),
+    /// `updated_at` wherever it is known (its rows, its Opened and pinned
+    /// copies (saved),
     /// the selection when it is that one, its cached row), so the rows and
     /// the header say Merged or Closed as the Actions panel does, and a
     /// lagging list copy is never newer.
@@ -51,15 +52,18 @@ impl ReviewQueue {
         finished_at: &str,
         cx: &mut Context<Self>,
     ) {
-        // Every copy in memory, by id; the opened list is saved when it holds one.
-        let is_opened_changed = self.fetched.mark_finished(id, state, finished_at);
+        // Every copy in memory, by id; the opened and pinned lists are saved when they hold one.
+        let copies = self.fetched.mark_finished(id, state, finished_at);
         self.lists.mark_finished(id, state, finished_at);
         if let Some(selected) = self.selected.as_mut().filter(|selected| selected.id == id) {
             selected.state = state;
             finished_at.clone_into(&mut selected.updated_at);
         }
-        if is_opened_changed {
+        if copies.is_opened_changed {
             self.save_opened(cx);
+        }
+        if copies.is_pinned_changed {
+            self.save_pinned(cx);
         }
         self.update_shown_lists();
         self.rebuild_rows();
@@ -112,6 +116,22 @@ impl ReviewQueue {
         cx: &mut Context<Self>,
     ) {
         self.show_tab(QueueTab::Others, cx);
+    }
+
+    /// Handles the `ShowPinned` action (cmd-4): shows the pinned pull requests.
+    pub(super) fn on_show_pinned(
+        &mut self,
+        _: &ShowPinned,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_tab(QueueTab::Pinned, cx);
+    }
+
+    /// Handles the `TogglePin` action (`p`): pins or unpins the selected
+    /// pull request (with a combined stack review, the selected layer).
+    pub(super) fn on_toggle_pin(&mut self, _: &TogglePin, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_selected_pin(cx);
     }
 
     /// Opens Find in the current file from anywhere in the main window.

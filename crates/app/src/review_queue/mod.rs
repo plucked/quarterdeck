@@ -1,8 +1,9 @@
 //! The main view: the viewer's own pull requests, those that request
-//! their review, and others' in watched repositories
+//! their review, others' in watched repositories and the pinned ones
 //! on the left (Mine, To review and Others tabs, grouped by repository and stack,
-//! narrowed by a search, with the pull requests opened by number or link atop
-//! each), and the selected one in the detail pane on the right. It opens
+//! and the flat Pinned tab; narrowed by a search, with the pull requests
+//! opened by number or link atop each), and the selected one in the detail
+//! pane on the right. It opens
 //! stack layers the detail asks for, and records the tab, selection and
 //! detail scroll as UI state to restore them after a relaunch.
 //!
@@ -34,7 +35,7 @@
 //! - `selection_restore.rs`: decides how a selection saved before a relaunch is restored.
 //! - `startup_selection.rs`: chooses the first Mine stack or standalone PR when launch has no selection.
 //! - `restore_phase.rs`: `RestorePhase`, which queue a saved selection is matched against.
-//! - `queue_lists.rs`: `QueueLists`, the authored, review-requested, reviewed, others' and opened lists.
+//! - `queue_lists.rs`: `QueueLists`, the authored, review-requested, reviewed, others', opened and pinned lists.
 //! - `hidden_branches.rs`: whether the hidden branch rules hide a pull request, and the lists without those.
 //! - `others_tab.rs`: `OthersTab`, the Others tab's state: watched repositories, their filters, what passes, their order.
 //! - `others_tab_actions.rs`: the queue's Others actions: open a filter, change it, follow the watched repositories.
@@ -63,12 +64,21 @@
 //! - `first_result.rs`: `FirstResult`, what Return in the search field opens.
 //! - `listed_copy.rs`: `listed_copy`, a list's copy of a known pull request that never undoes a merge or close known here; `keep_known_states`, the same for whole fetched lists.
 //! - `finished_state.rs`: `QueueLists::mark_finished`, a merge or close done here recorded on every copy of the pull request.
+//! - `finished_copies.rs`: `FinishedCopies`, which of the opened and pinned lists a recorded finish changed.
 //! - `opened_pull_requests.rs`: the rules of the Opened list (newest first, each once, at most 20, none a tab shows).
 //! - `opening_plan.rs`: `OpeningPlan`, what opening a pull request does (select its row, select it in Opened, add it to Opened, fetch it).
 //! - `pull_request_opening.rs`: opening a pull request by number or link, as its `OpeningPlan` says.
 //! - `opened_group_actions.rs`: the Opened group's actions: selecting (and re-reading) one, removing one, reconciling after a refresh, saving the list.
 //! - `opened_reread.rs`: `OpenedReread`, whether picking an opened pull request reads it again from GitHub.
-//! - `tests/`: scenario tests of the queue in a window (the search field, the Opened group).
+//! - `pinned_pull_requests.rs`: the rules of the Pinned list (pin order, each once, at most 20, placeholders, a list's copy taken).
+//! - `pin_toggle.rs`: `PinToggle`, what pinning or unpinning does (pin, unpin, refused at the cap of 20).
+//! - `pin_placeholder.rs`: `pin_placeholder`, the stand-in for a pin whose cached row is gone.
+//! - `pinned_reread.rs`: `PinnedReread`, which pins a refresh reads again (in no list, not merged; nothing while throttled).
+//! - `read_pinned.rs`: `read_pinned`, the blocking read of those pins and their branches, and `PinnedReading`, what it brought.
+//! - `pinned_actions.rs`: pinning and unpinning (a row's pin, `p`), saving the pins, the pins' read after a refresh.
+//! - `pin_button.rs`: a row's pin button and `PinMark`, whether its pull request is pinned.
+//! - `pinned_tab_rendering.rs`: renders a pin not read yet and the empty Pinned tab's hint.
+//! - `tests/`: scenario tests of the queue in a window (the search field, the Opened group, the pins).
 //! - `search_rendering.rs`: renders the search field, the "Show … in To review" and "Open …" rows and the note of a tab with nothing to show for the query.
 //! - `opened_group_rendering.rs`: renders the Opened group's header.
 
@@ -79,6 +89,7 @@ mod activation_refresh;
 mod chip_marks;
 mod collapsed_groups;
 mod fetch_queue_lists;
+mod finished_copies;
 mod finished_state;
 mod first_result;
 mod focus_mode_toggle;
@@ -101,6 +112,13 @@ mod others_repository;
 mod others_tab;
 mod others_tab_actions;
 mod panel_toggle;
+mod pin_button;
+mod pin_placeholder;
+mod pin_toggle;
+mod pinned_actions;
+mod pinned_pull_requests;
+mod pinned_reread;
+mod pinned_tab_rendering;
 mod pull_request_opening;
 mod pull_request_row_rendering;
 mod queue_actions;
@@ -113,6 +131,7 @@ mod queue_search_actions;
 mod queue_selection;
 mod queue_stacks;
 mod queue_trees;
+mod read_pinned;
 mod refresh_follow_up;
 mod refresh_outcome;
 mod refresh_schedule;

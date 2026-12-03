@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use qd_cache::PullRequestListKey;
+use qd_cache::{PinnedPullRequest, PullRequestListKey};
 use qd_github::{
     GitHubClient, PullRequest, PullRequestBranches, RepoRef, StackMembership, ViewerReview,
 };
@@ -55,16 +55,33 @@ pub struct RefreshInput {
     pub others_synced_until: HashMap<RepoRef, String>,
 }
 
-/// The cached lists, read at startup (the opened ones too).
-pub fn read_cached_lists(cache: &SharedCache) -> anyhow::Result<QueueLists> {
+/// The cached lists, read at startup (the opened ones too), and the
+/// pinned ones of `pins` from their cached rows: a pin whose row is gone or
+/// no longer reads keeps its place as a placeholder (reported on stderr
+/// when unreadable), so restoring the pins never fails.
+pub fn read_cached_lists(
+    cache: &SharedCache,
+    pins: &[PinnedPullRequest],
+) -> anyhow::Result<QueueLists> {
     let cache = cache.lock();
-    Ok(QueueLists {
+    let mut lists = QueueLists {
         authored: cache.list(PullRequestListKey::AUTHORED)?,
         review_requested: cache.list(PullRequestListKey::REVIEW_REQUESTED)?,
         reviewed: cache.list(PullRequestListKey::REVIEWED)?,
         others: cache.list(PullRequestListKey::OTHERS)?,
         opened: cache.list(PullRequestListKey::OPENED)?,
-    })
+        ..QueueLists::default()
+    };
+    lists.restore_pinned(pins, |pin| {
+        cache.pull_request(pin.id).unwrap_or_else(|error| {
+            eprintln!(
+                "pinned pull request #{}: cached row unreadable: {error:#}",
+                pin.number
+            );
+            None
+        })
+    });
+    Ok(lists)
 }
 
 /// The branches and stack memberships the lists know now, kept when GraphQL fails.

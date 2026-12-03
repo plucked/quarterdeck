@@ -10,6 +10,7 @@ pub struct SearchMatches {
     pub review_requested: Vec<usize>,
     /// Among those the Others filters pass.
     pub others: Vec<usize>,
+    pub pinned: Vec<usize>,
 }
 
 impl SearchMatches {
@@ -19,6 +20,7 @@ impl SearchMatches {
             QueueTab::Authored => &self.authored,
             QueueTab::ReviewRequested => &self.review_requested,
             QueueTab::Others => &self.others,
+            QueueTab::Pinned => &self.pinned,
         }
     }
 }

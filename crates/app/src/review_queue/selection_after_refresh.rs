@@ -8,7 +8,8 @@ pub enum SelectionAfterRefresh<'lists> {
     /// Nothing was selected, or the listed pull request left every list.
     Cleared,
     /// The selection stays as it is (a stack layer in no list, a pull
-    /// request just reviewed, merged or closed, or one opened by number).
+    /// request just reviewed, merged or closed, one opened by number or
+    /// one pinned).
     Unchanged,
     /// The same pull request with the latest metadata, including stack membership.
     Refreshed(&'lists PullRequest),
@@ -28,7 +29,10 @@ impl<'lists> SelectionAfterRefresh<'lists> {
             (
                 true,
                 None,
-                SelectionOrigin::StackLayer | SelectionOrigin::Finished | SelectionOrigin::Opened,
+                SelectionOrigin::StackLayer
+                | SelectionOrigin::Finished
+                | SelectionOrigin::Opened
+                | SelectionOrigin::Pinned,
             ) => Self::Unchanged,
         }
     }
@@ -106,6 +110,15 @@ mod tests {
     fn opened_pull_request_stays() {
         assert_eq!(
             SelectionAfterRefresh::decide(true, SelectionOrigin::Opened, None),
+            SelectionAfterRefresh::Unchanged
+        );
+    }
+
+    /// A pinned pull request stays selected though no regular list has it.
+    #[test]
+    fn pinned_pull_request_stays() {
+        assert_eq!(
+            SelectionAfterRefresh::decide(true, SelectionOrigin::Pinned, None),
             SelectionAfterRefresh::Unchanged
         );
     }
