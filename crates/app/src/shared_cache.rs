@@ -32,6 +32,10 @@ impl SharedCache {
     /// lock, so a finish recorded before or after holds either way. A row
     /// that no longer reads is replaced. Returns the copy cached.
     ///
+    /// The app's only way to cache a read: `crates/app/clippy.toml`
+    /// disallows `GitHubCache::put_pull_request`, which stores a read as
+    /// is, everywhere else in the app.
+    ///
     /// Blocking: runs on the background executor.
     pub fn cache_pull_request_read(&self, read: PullRequest) -> anyhow::Result<PullRequest> {
         let mut cache = self.lock();
@@ -41,6 +45,10 @@ impl SharedCache {
             Some(cached) => listed_copy(&cached, &read),
             None => read,
         };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the one write of a read, after the rule above"
+        )]
         cache.put_pull_request(&copy)?;
         Ok(copy)
     }

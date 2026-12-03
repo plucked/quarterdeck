@@ -73,8 +73,10 @@ impl GitHubCache {
     }
 
     /// Stores one pull request as read directly (a stack layer opened from
-    /// the stack map, one opened by number, one merged or closed here), so a
-    /// relaunch can show it again; its state replaces the stored one.
+    /// the stack map, one opened by number), so a relaunch can show it
+    /// again; its state replaces the stored one as is, so a caller whose
+    /// read may answer after a merge or close recorded on the row
+    /// (`set_finished_state`) decides the state against the row first.
     pub fn put_pull_request(&mut self, pull_request: &PullRequest) -> Result<()> {
         let transaction = self.connection_mut().transaction()?;
         upsert_pull_request(

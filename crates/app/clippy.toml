@@ -1,0 +1,6 @@
+# A pull request read from GitHub is cached only through
+# `SharedCache::cache_pull_request_read`, which takes it as the cached row
+# allows: never undoing a merge, nor (unless newer) a close recorded here.
+disallowed-methods = [
+    { path = "qd_cache::GitHubCache::put_pull_request", reason = "a read may answer after a merge or close done here: cache it with `SharedCache::cache_pull_request_read`" },
+]
