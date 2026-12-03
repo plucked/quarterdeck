@@ -119,7 +119,8 @@
 //! - `patch_coverage.rs`: `PatchCoverage`, whether a comment's lines lie in one hunk of GitHub's patch or beyond it: the one decision every GitHub comment follows.
 //! - `file_comment_links.rs`: `FileCommentLinks`, the repository and shown commits a file comment's link to its lines is written and read back against.
 //! - `file_comment_lines.rs`: `FileCommentLines` and `LinkedCommit`, the lines a file comment read back links, and where its card sits.
-//! - `github_placement.rs`: `GitHubPlacement`, how a GitHub comment on lines goes: a line conversation, a file comment linking them, or nothing without full commits; the composer's notice.
+//! - `github_placement.rs`: `GitHubPlacement`, how a GitHub comment on lines goes: a line conversation, a file comment linking them at the shown head, or nothing (without the full head; old-side lines ending on a removed line); the composer's notice and `refusal`.
+//! - `head_lines.rs`: `HeadLines`, the head lines lines of a file stand for: new-side lines themselves, old-side ones their new-side twins (`LoadedFile::unchanged_new_number`), none when an end is a removed line.
 //! - `comment_scope.rs`: `CommentScope`, whether GitHub's comments show with the local notes.
 //! - `composer_opening.rs`: `ComposerOpening`, a new comment or stretching the open one.
 //! - `comment_editor.rs`: `CommentEditor`, the comment being written and what it is for.
@@ -399,6 +400,7 @@ mod search_scope;
 
 mod group_diff;
 mod group_diff_actions;
+mod head_lines;
 
 mod navigation_file_target;
 mod open_drawer;

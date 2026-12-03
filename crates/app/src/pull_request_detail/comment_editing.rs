@@ -8,6 +8,7 @@ use super::composer_opening::ComposerOpening;
 use super::detail_row::DetailRow;
 use super::diff_line_ref::DiffLineRef;
 use super::operation_status::OperationStatus;
+use super::post_outcome::PostOutcome;
 use super::pull_request_detail::PullRequestDetail;
 use super::single_comment_kind::SingleCommentKind;
 use super::single_post_activity::SinglePostActivity;
@@ -47,10 +48,10 @@ impl PullRequestDetail {
         {
             return;
         }
-        let Some(extended) = self
-            .comment_range()
-            .and_then(|range| range.extended_to(at, self.loaded_files().get(at.file)?))
-        else {
+        let Some(extended) = self.comment_range().and_then(|range| {
+            let file = self.loaded_files().get(at.file)?;
+            Some(range.extended_to(at, file)?.on_head_beyond_patch(file))
+        }) else {
             return;
         };
         if let Some(EditorTarget::NewComment {
@@ -79,6 +80,8 @@ impl PullRequestDetail {
         let Some(file) = self.loaded_files().get(range.file) else {
             return;
         };
+        // Old-side lines beyond the patch are kept on their head twins.
+        let range = range.on_head_beyond_patch(file);
         self.open_editor(
             EditorTarget::NewComment {
                 file: range.file,
@@ -191,6 +194,17 @@ impl PullRequestDetail {
             editor.suggestion_source = source;
             editor.github_placement = placement;
         }
+    }
+
+    /// Why the open editor's new comment cannot be kept as a GitHub draft:
+    /// its lines can never go to GitHub (`GitHubPlacement::refusal`); `None`
+    /// for a local note and any other editor.
+    fn github_draft_refusal(&self) -> Option<&'static str> {
+        let editor = self.review().editor.as_ref()?;
+        if self.editor_destination(&editor.target) != NoteDestination::GitHub {
+            return None;
+        }
+        editor.github_placement.as_ref()?.refusal()
     }
 
     /// The loaded file at `path`.
@@ -343,6 +357,12 @@ impl PullRequestDetail {
     /// away (Comment now), which would otherwise post it twice.
     pub(super) fn save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.single_post_activity() == SinglePostActivity::ThisEditor {
+            return;
+        }
+        // A GitHub draft that could never be sent is not kept; the editor says why.
+        if let Some(reason) = self.github_draft_refusal() {
+            self.set_post_outcome(Some(PostOutcome::Failed(reason.into())));
+            cx.notify();
             return;
         }
         let Some(editor) = self

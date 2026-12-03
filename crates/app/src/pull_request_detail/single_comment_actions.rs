@@ -459,7 +459,7 @@ impl PullRequestDetail {
 
     /// Sets what the open editor says about Comment now, and lets its row
     /// be measured again, since the line can wrap differently.
-    fn set_post_outcome(&mut self, outcome: Option<PostOutcome>) {
+    pub(super) fn set_post_outcome(&mut self, outcome: Option<PostOutcome>) {
         if let Some(editor) = &mut self.review_mut().editor {
             editor.post_outcome = outcome;
         }
@@ -1306,7 +1306,7 @@ mod tests {
     #[gpui::test]
     fn comment_now_beyond_the_patch_is_a_file_comment(cx: &mut gpui::TestAppContext) {
         use crate::pull_request_detail::tests::cached_review::cached_services;
-        use crate::pull_request_detail::tests::comment_anywhere::{BASE, HEAD, revealed_fixture};
+        use crate::pull_request_detail::tests::comment_anywhere::{HEAD, revealed_fixture};
 
         let directory = tempfile::tempdir().unwrap();
         let services = cached_services(cx, directory.path());
@@ -1350,7 +1350,7 @@ mod tests {
         assert!(matches!(
             comment_on(visual, LineSide::Old, 5, None),
             Ok(SingleComment::FileComment { body, .. })
-                if body.contains(&format!("/blob/{BASE}/a.txt#L5\n\n"))
+                if body.contains(&format!("/blob/{HEAD}/a.txt#L5\n\n"))
         ));
 
         // A changed line inside the patch: a line conversation, as before.

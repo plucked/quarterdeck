@@ -1,7 +1,9 @@
 use qd_github::LineSide;
 
 use super::diff_line_ref::DiffLineRef;
+use super::head_lines::HeadLines;
 use super::loaded_file::LoadedFile;
+use super::patch_coverage::PatchCoverage;
 use crate::diff_line_sides::line_number_on;
 
 /// The lines the comment being written or edited is about: lines
@@ -83,6 +85,32 @@ impl CommentRange {
             }
         }
         None
+    }
+
+    /// The lines a comment on this range is kept on: old-side lines beyond
+    /// GitHub's patch whose ends are unchanged lines move to their new-side
+    /// twins ([`HeadLines`]), the lines a GitHub file comment's link names
+    /// at the head, so the composer, the stored draft, the link and the
+    /// card's place agree; every other range stays as it is (inside the
+    /// patch the old side is a line conversation's, and an old range ending
+    /// on a removed line has no twin).
+    pub fn on_head_beyond_patch(self, file: &LoadedFile) -> Self {
+        let coverage =
+            PatchCoverage::of(file.file.patch.as_deref(), self.side, self.first, self.last);
+        match (self.side, coverage) {
+            (LineSide::New, _) | (LineSide::Old, PatchCoverage::InPatch) => self,
+            (LineSide::Old, PatchCoverage::BeyondPatch) => {
+                match HeadLines::of(file, self.side, self.first, self.last) {
+                    HeadLines::At { first, last } => Self {
+                        side: LineSide::New,
+                        first,
+                        last,
+                        ..self
+                    },
+                    HeadLines::EndsOnRemovedLine => self,
+                }
+            }
+        }
     }
 
     /// Whether a clicked gutter line falls within this comment's anchor.

@@ -6,6 +6,7 @@ use super::card_place::CardPlace;
 use super::comment_card::CommentCard;
 use super::comment_editor::{CommentEditor, EditorTarget};
 use super::comment_now::CommentNow;
+use super::github_placement::GitHubPlacement;
 use super::lines_label::lines_label;
 use super::post_report::PostReport;
 use super::pull_request_detail::PullRequestDetail;
@@ -180,7 +181,7 @@ impl PullRequestDetail {
             .github_placement
             .as_ref()
             .filter(|_| self.active_destination() == NoteDestination::GitHub)
-            .and_then(|placement| placement.notice(*side))
+            .and_then(GitHubPlacement::notice)
             .map(|notice| {
                 div()
                     .debug_selector(|| "composer-file-comment-notice".into())

@@ -1,56 +1,45 @@
-use qd_github::{
-    BlobPermalink, LineSide, PullRequestFile, RepoRef, ReviewThread, ThreadSubjectType,
-};
+use qd_github::{BlobPermalink, PullRequestFile, RepoRef, ReviewThread, ThreadSubjectType};
 
 use super::file_comment_lines::{FileCommentLines, LinkedCommit};
 
 /// What the links of file comments are written and read against: the pull
-/// request's base repository and the shown head and base commits (full ids,
-/// as the loaded files carry them, or `None` while unknown).
+/// request's base repository and the shown head commit (a full id, as the
+/// loaded files carry it, or `None` while unknown). A link always names
+/// lines of the head: old-side numbers count from the merge base, which no
+/// shown commit is, so old-side lines are linked by their new-side twins
+/// (`HeadLines`). The base repository serves a fork's head commit too
+/// (GitHub keeps every pull request's head in its base repository).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileCommentLinks {
     repo: RepoRef,
     head_sha: Option<String>,
-    base_sha: Option<String>,
 }
 
 impl FileCommentLinks {
-    /// Links in `repo` to the shown `head_sha` and `base_sha`.
-    pub fn new(repo: RepoRef, head_sha: Option<String>, base_sha: Option<String>) -> Self {
-        Self {
-            repo,
-            head_sha,
-            base_sha,
-        }
+    /// Links in `repo` to the shown `head_sha`.
+    pub fn new(repo: RepoRef, head_sha: Option<String>) -> Self {
+        Self { repo, head_sha }
     }
 
-    /// The link to lines `first..=last` on `side` of `file`: the new side at
-    /// the shown head under the file's name, the old side at the shown base
-    /// under its previous name when it was renamed. `None` when that commit
-    /// is not known as a full 40-character id.
-    pub fn link_to(
-        &self,
-        file: &PullRequestFile,
-        side: LineSide,
-        first: u32,
-        last: u32,
-    ) -> Option<BlobPermalink> {
-        let (commit, path) = match side {
-            LineSide::New => (self.head_sha.as_deref()?, file.filename.as_str()),
-            LineSide::Old => (
-                self.base_sha.as_deref()?,
-                file.previous_filename
-                    .as_deref()
-                    .unwrap_or(file.filename.as_str()),
-            ),
-        };
-        BlobPermalink::new(&self.repo, commit, path, first, last)
+    /// The link to new-side lines `first..=last` of `file`, at the shown
+    /// head under the file's name. `None` while the head is not known as a
+    /// full 40-character id.
+    pub fn link_to(&self, file: &PullRequestFile, first: u32, last: u32) -> Option<BlobPermalink> {
+        BlobPermalink::new(
+            &self.repo,
+            self.head_sha.as_deref()?,
+            &file.filename,
+            first,
+            last,
+        )
     }
 
     /// The lines a GitHub conversation on the whole file is about, when its
-    /// first comment starts with a link written by [`Self::link_to`] (any
-    /// commit) to this repository's `thread.path`, or, at the shown base,
-    /// to `previous_name`, the file's name before a rename. `None` for a
+    /// first comment starts with a link in this repository to `thread.path`
+    /// (or to `previous_name`, the file's name before a rename, for a commit
+    /// other than the shown head): at the shown head under the file's name,
+    /// lines of the new side; at any other commit (an earlier head, or a
+    /// base), lines this revision may not have where it says. `None` for a
     /// conversation on lines (its own line says where it is) and for a file
     /// comment without such a link.
     pub fn lines_of(
@@ -65,17 +54,15 @@ impl FileCommentLinks {
         if !link.repo().is_same_as(&self.repo) {
             return None;
         }
-        // The head has the file under its name; the base, and an older
-        // commit, under the name before a rename or the same name.
+        // The head has the file under its name; an older commit may have it
+        // under the name before a rename.
         let is_current_name = link.path() == thread.path;
         let names_file = is_current_name || previous_name == Some(link.path());
         let is_head = self.head_sha.as_deref() == Some(link.commit());
-        let is_base = self.base_sha.as_deref() == Some(link.commit());
-        let commit = match (is_head, is_base) {
-            (true, _) if is_current_name => LinkedCommit::ShownHead,
-            (false, true) if names_file => LinkedCommit::ShownBase,
-            (false, false) if names_file => LinkedCommit::Other,
-            (true | false, _) => return None,
+        let commit = match (is_head, is_current_name, names_file) {
+            (true, true, _) => LinkedCommit::ShownHead,
+            (false, _, true) => LinkedCommit::Other,
+            (true, false, _) | (false, _, false) => return None,
         };
         Some(FileCommentLines {
             first: link.first(),
@@ -87,6 +74,8 @@ impl FileCommentLinks {
 
 #[cfg(test)]
 mod tests {
+    use qd_github::LineSide;
+
     use super::*;
 
     const HEAD: &str = "8d0e4d1b891fa68ae8b14a40765448f6627420fe";
@@ -104,56 +93,31 @@ mod tests {
         }
     }
 
-    fn links(head: &str, base: &str) -> FileCommentLinks {
+    fn links(head: &str) -> FileCommentLinks {
         FileCommentLinks::new(
             RepoRef {
                 owner: "octo".into(),
                 name: "widgets".into(),
             },
             Some(head.into()),
-            Some(base.into()),
         )
     }
 
-    /// The new side links the head under the file's name, the old side the
-    /// base under its name before the rename.
+    /// The link names new-side lines at the head under the file's name,
+    /// its path percent-encoded.
     #[test]
-    fn links_each_side_to_its_commit_and_name() {
-        let links = links(HEAD, BASE);
+    fn links_the_head_under_the_files_name() {
         assert_eq!(
-            links
-                .link_to(&renamed(), LineSide::New, 3, 5)
-                .unwrap()
-                .url(),
+            links(HEAD).link_to(&renamed(), 3, 5).unwrap().url(),
             format!("https://github.com/octo/widgets/blob/{HEAD}/src/new%20name.rs#L3-L5")
-        );
-        assert_eq!(
-            links
-                .link_to(&renamed(), LineSide::Old, 9, 9)
-                .unwrap()
-                .url(),
-            format!("https://github.com/octo/widgets/blob/{BASE}/src/old.rs#L9")
         );
     }
 
-    /// Without a full commit id there is no link.
+    /// Without the full head there is no link.
     #[test]
-    fn no_link_without_full_commits() {
-        assert!(
-            links("head", BASE)
-                .link_to(&renamed(), LineSide::New, 1, 1)
-                .is_none()
-        );
-        assert!(
-            links(HEAD, &BASE[..7])
-                .link_to(&renamed(), LineSide::Old, 1, 1)
-                .is_none()
-        );
-        assert!(
-            links(HEAD, BASE)
-                .link_to(&renamed(), LineSide::Old, 1, 1)
-                .is_some()
-        );
+    fn no_link_without_the_full_head() {
+        assert!(links("head").link_to(&renamed(), 1, 1).is_none());
+        assert!(links(&HEAD[..7]).link_to(&renamed(), 1, 1).is_none());
     }
 
     /// A file conversation on `path` whose first comment is `body`.
@@ -183,48 +147,45 @@ mod tests {
         }
     }
 
-    /// Reads back what it writes: the head's lines on the new side, the
-    /// base's under the old name on the old side, another commit's as
-    /// lines of no shown side.
+    /// Reads back what it writes: the head's lines on the new side. A link
+    /// to any other commit (the base, an earlier head, under the file's
+    /// name or its name before the rename) is read as lines of another
+    /// commit, which are not anchored.
     #[test]
-    fn reads_back_the_lines_it_links() {
-        let links = links(HEAD, BASE);
+    fn reads_back_the_head_and_no_other_commit_as_shown() {
+        let links = links(HEAD);
         let file = renamed();
-        let body = |side, first, last| {
-            links
-                .link_to(&file, side, first, last)
-                .unwrap()
-                .comment_body("Why?")
-        };
         let read =
             |body: &str| links.lines_of(&file_thread("src/new name.rs", body), Some("src/old.rs"));
+        let written = links.link_to(&file, 100, 110).unwrap().comment_body("Why?");
         assert_eq!(
-            read(&body(LineSide::New, 100, 110)),
+            read(&written),
             Some(FileCommentLines {
                 first: 100,
                 last: 110,
                 commit: LinkedCommit::ShownHead
             })
         );
-        assert_eq!(
-            read(&body(LineSide::Old, 98, 98)),
-            Some(FileCommentLines {
-                first: 98,
-                last: 98,
-                commit: LinkedCommit::ShownBase
-            })
-        );
-        let older = links_to_other_commit()
-            .link_to(&file, LineSide::New, 7, 9)
-            .unwrap();
-        assert_eq!(
-            read(&older.comment_body("Why?")),
-            Some(FileCommentLines {
-                first: 7,
-                last: 9,
-                commit: LinkedCommit::Other
-            })
-        );
+        for (commit, path) in [
+            (BASE, "src/old.rs"),
+            (BASE, "src/new%20name.rs"),
+            (
+                "1111111111111111111111111111111111111111",
+                "src/new%20name.rs",
+            ),
+        ] {
+            let body =
+                format!("https://github.com/octo/widgets/blob/{commit}/{path}#L7-L9\n\nWhy?");
+            assert_eq!(
+                read(&body),
+                Some(FileCommentLines {
+                    first: 7,
+                    last: 9,
+                    commit: LinkedCommit::Other
+                }),
+                "{commit} {path}"
+            );
+        }
     }
 
     /// No lines for a conversation on lines, a link to another file or
@@ -232,12 +193,9 @@ mod tests {
     /// not start with a link.
     #[test]
     fn reads_no_lines_from_anything_else() {
-        let links = links(HEAD, BASE);
+        let links = links(HEAD);
         let file = renamed();
-        let body = links
-            .link_to(&file, LineSide::New, 3, 3)
-            .unwrap()
-            .comment_body("x");
+        let body = links.link_to(&file, 3, 3).unwrap().comment_body("x");
         let mut on_lines = file_thread("src/new name.rs", &body);
         on_lines.subject_type = ThreadSubjectType::Line;
         assert_eq!(links.lines_of(&on_lines, None), None);
@@ -251,7 +209,6 @@ mod tests {
                 name: "else".into(),
             },
             Some(HEAD.into()),
-            Some(BASE.into()),
         );
         assert_eq!(
             elsewhere.lines_of(&file_thread("src/new name.rs", &body), None),
@@ -277,10 +234,5 @@ mod tests {
             ),
             None
         );
-    }
-
-    /// Links in the same repository to a commit that is neither shown one.
-    fn links_to_other_commit() -> FileCommentLinks {
-        links("1111111111111111111111111111111111111111", BASE)
     }
 }

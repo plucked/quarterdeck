@@ -385,10 +385,10 @@ mod tests {
     }
 
     /// File comments read back: one linking the head's lines sits under the
-    /// last of them on the new side, one linking the base's lines under the
-    /// name before a rename on the old side, one linking another commit
-    /// under the file header; the link line goes from the shown body (the
-    /// stored body keeps it), and a body without a link shows whole.
+    /// last of them on the new side; one linking any other commit (the base
+    /// under the name before a rename, an earlier head) under the file
+    /// header; the link line goes from the shown body (the stored body keeps
+    /// it), and a body without a link shows whole.
     #[test]
     fn file_comments_sit_under_the_lines_they_link() {
         use qd_diff::DiffOptions;
@@ -434,7 +434,6 @@ mod tests {
                 name: "widgets".into(),
             },
             Some(HEAD.into()),
-            Some(BASE.into()),
         );
         comments.refresh_file_comments(Some(&links), &files);
         comments.refresh_documents();
@@ -447,7 +446,7 @@ mod tests {
             places,
             [
                 (Some((LineSide::New, 110)), Some(100)),
-                (Some((LineSide::Old, 98)), None),
+                (None, None),
                 (None, None),
                 (None, None),
             ]

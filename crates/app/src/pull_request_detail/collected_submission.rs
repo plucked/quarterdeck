@@ -121,7 +121,6 @@ mod tests {
                 name: "widgets".into(),
             },
             Some(head.into()),
-            Some(BASE.into()),
         )
     }
 
@@ -151,9 +150,9 @@ mod tests {
     }
 
     /// Drafts in the patch stay line conversations; drafts beyond it (one
-    /// line, a range across the hunk's edge, the old side) become comments
-    /// on the file led by the link to their lines; replies stay replies;
-    /// every note keeps its index.
+    /// line, a range across the hunk's edge, the old side by its head twin)
+    /// become comments on the file led by the link to their lines at the
+    /// head; replies stay replies; every note keeps its index.
     #[test]
     fn drafts_beyond_the_patch_become_file_comments() {
         let drafts = vec![
@@ -219,7 +218,7 @@ mod tests {
                 ),
                 (
                     NewThreadSubject::File,
-                    format!("{}Old far above", link(BASE, "L3")).as_str()
+                    format!("{}Old far above", link(HEAD, "L3")).as_str()
                 ),
                 (
                     NewThreadSubject::Lines(ThreadLines {

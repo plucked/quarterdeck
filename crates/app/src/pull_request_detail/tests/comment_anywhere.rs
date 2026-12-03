@@ -3,7 +3,10 @@
 
 use gpui::{Context, Modifiers};
 use qd_cache::{DiffLayout, NoteAnchor, NoteDestination, ReviewScope, UiStateStore};
-use qd_github::{LineSide, PullRequestFile, PullRequestReviewState};
+use qd_github::{
+    LineSide, PullRequestFile, PullRequestReviewState, ReviewThread, ThreadComment,
+    ThreadPermissions, ThreadSubjectType,
+};
 
 use super::cached_review::{cached_services, pull_request};
 use super::split_comments::{click, drag, expect_anchor};
@@ -14,6 +17,13 @@ use crate::pull_request_detail::loaded_file::LoadedFile;
 use crate::pull_request_detail::scroll_anchor::ScrollAnchor;
 use crate::ui_state::UiStateRecorder;
 
+/// Two hunks of an eleven-line file, a line added in the first: old lines
+/// 1–3 are new lines 1–4, so between the hunks (old 4–6, new 5–7, revealed
+/// in [`shifted_fixture`]) and in the second (old 7–9, new 8–10) every old
+/// number is one less than the new one.
+const SHIFTED_PATCH: &str = "@@ -1,3 +1,4 @@\n a\n-b\n+B\n+B2\n c\n@@ -7,3 +8,3 @@\n g\n-h\n+H\n i";
+/// The file after [`SHIFTED_PATCH`].
+const SHIFTED_TEXT: &str = "a\nB\nB2\nc\nd\ne\nf\ng\nH\ni\nj\n";
 /// Two hunks of a ten-line file (lines 2 and 8 changed).
 const PATCH: &str = "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n@@ -7,3 +7,3 @@\n g\n-h\n+H\n i";
 /// The file after the change.
@@ -47,6 +57,20 @@ fn revealing_fixture(
     revealed: std::ops::Range<u32>,
     cx: &mut Context<PullRequestDetail>,
 ) -> PullRequestDetail {
+    fixture_of(services, destination, PATCH, TEXT, revealed, cx)
+}
+
+/// Pull request 1 as [`revealed_fixture`] has it, its file `a.txt` changed
+/// by `patch` into `text`, the lines `revealed` (new numbers, end
+/// excluded) shown.
+fn fixture_of(
+    services: AppServices,
+    destination: NoteDestination,
+    patch: &str,
+    text: &str,
+    revealed: std::ops::Range<u32>,
+    cx: &mut Context<PullRequestDetail>,
+) -> PullRequestDetail {
     let mut detail = PullRequestDetail::new(services, cx);
     detail.pull_request = Some(pull_request(1, "version"));
     detail.diff_settings.layout = DiffLayout::Unified;
@@ -56,11 +80,11 @@ fn revealing_fixture(
         status: "modified".into(),
         additions: 2,
         deletions: 2,
-        patch: Some(PATCH.into()),
+        patch: Some(patch.into()),
         sha: None,
     };
     let loaded =
-        LoadedFile::build_revealing(file, detail.diff_settings.diff_options(), TEXT, revealed)
+        LoadedFile::build_revealing(file, detail.diff_settings.diff_options(), text, revealed)
             .unwrap();
     detail.changed_files = Some(ChangedFiles::Loaded(vec![loaded]));
     detail.viewed_scope = Some(ReviewScope::PullRequest(1));
@@ -172,11 +196,7 @@ fn github_drafts_beyond_the_patch_say_how_they_go(cx: &mut gpui::TestAppContext)
         let editor = pane.read(app).review().editor.as_ref().unwrap();
         (
             editor.suggestion_source.is_some(),
-            editor
-                .github_placement
-                .as_ref()
-                .unwrap()
-                .notice(LineSide::New),
+            editor.github_placement.as_ref().unwrap().notice(),
         )
     });
     assert!(!has_suggestion);
@@ -300,4 +320,283 @@ fn show_in_file_reveals_the_lines_of_a_card_under_the_header(cx: &mut gpui::Test
         let shown = &detail.loaded_files()[0].diff;
         assert_eq!(shown.hunks().len(), 1, "the revealed lines join both hunks");
     });
+}
+
+/// [`SHIFTED_PATCH`] with the lines between its hunks (new 5–7, old 4–6)
+/// revealed, which joins them. Rows: 0 summary, 1 file header, 2 hunk
+/// header, 3 `a`, 4 `-b`, 5 `+B`, 6 `+B2`, 7 `c`, 8–10 `d e f` (revealed),
+/// 11 `g`, 12 `-h`, 13 `+H`, 14 `i`.
+fn shifted_fixture(
+    services: AppServices,
+    destination: NoteDestination,
+    cx: &mut Context<PullRequestDetail>,
+) -> PullRequestDetail {
+    fixture_of(services, destination, SHIFTED_PATCH, SHIFTED_TEXT, 5..8, cx)
+}
+
+/// What the composer made of lines it opened on.
+struct Composed {
+    /// The lines it keeps: side, last line, first line of a range.
+    lines: (LineSide, u32, Option<u32>),
+    /// What it says before anything is typed.
+    notice: Option<String>,
+    /// The conversation GitHub would get from its placement (what Comment
+    /// now and a submission send), or why none.
+    thread: Result<qd_github::NewReviewThread, &'static str>,
+}
+
+/// Opens the composer on `side` lines `first..=last` and types `text`.
+fn compose(
+    pane: &gpui::Entity<PullRequestDetail>,
+    visual: &mut gpui::VisualTestContext,
+    side: LineSide,
+    first: u32,
+    last: u32,
+    text: &str,
+) -> Composed {
+    use crate::pull_request_detail::comment_editor::EditorTarget;
+    use crate::pull_request_detail::comment_range::CommentRange;
+
+    visual.update(|window, app| {
+        pane.update(app, |detail, cx| {
+            detail.open_range_composer(
+                CommentRange::ending_at(0, side, last, Some(first).filter(|first| *first < last)),
+                window,
+                cx,
+            );
+            let editor = detail.review().editor.as_ref().unwrap();
+            editor
+                .text
+                .clone()
+                .update(cx, |area, cx| area.set_text(text, cx));
+            let editor = detail.review().editor.as_ref().unwrap();
+            let EditorTarget::NewComment {
+                side,
+                line,
+                start_line,
+                ..
+            } = &editor.target
+            else {
+                panic!("a new comment");
+            };
+            let placement = editor.github_placement.as_ref().unwrap();
+            let thread = placement.thread(
+                "a.txt",
+                qd_github::ThreadLines {
+                    side: *side,
+                    line: *line,
+                    start_line: *start_line,
+                },
+                text,
+            );
+            Composed {
+                lines: (*side, *line, *start_line),
+                notice: placement.notice(),
+                thread,
+            }
+        })
+    })
+}
+
+/// An old-side comment on revealed lines is kept on their head twins (old
+/// 4–6 are new 5–7 here): the composer, the saved draft and the link all
+/// name new lines 5–7 at the head, never the base.
+#[gpui::test]
+fn old_side_comments_beyond_the_patch_link_their_head_lines(cx: &mut gpui::TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let services = cached_services(cx, directory.path());
+    let (pane, visual) =
+        cx.add_window_view(|_, cx| shifted_fixture(services, NoteDestination::GitHub, cx));
+
+    // Old lines 4–6 become new lines 5–7, which the notice and the link name.
+    let composed = compose(&pane, visual, LineSide::Old, 4, 6, "Why here?");
+    assert_eq!(composed.lines, (LineSide::New, 7, Some(5)));
+    assert_eq!(
+        composed.notice.as_deref(),
+        Some(
+            "GitHub's API takes line comments only on changed lines and their context. This is sent as a comment on the file, with a link to lines 5–7."
+        )
+    );
+    let thread = composed.thread.unwrap();
+    assert_eq!(thread.subject, qd_github::NewThreadSubject::File);
+    assert_eq!(
+        thread.body,
+        format!("https://github.com/owner/repo/blob/{HEAD}/a.txt#L5-L7\n\nWhy here?")
+    );
+
+    // From context above the change to a revealed line: old 1–5 are new 1–6.
+    let composed = compose(&pane, visual, LineSide::Old, 1, 5, "Why here?");
+    assert_eq!(composed.lines, (LineSide::New, 6, Some(1)));
+    assert!(composed.thread.unwrap().body.starts_with(&format!(
+        "https://github.com/owner/repo/blob/{HEAD}/a.txt#L1-L6\n\n"
+    )));
+
+    // Saved, the draft keeps the head lines.
+    visual.update(|window, app| pane.update(app, |detail, cx| detail.save_editor(window, cx)));
+    visual.run_until_parked();
+    let anchors = visual.update(|_, app| {
+        pane.read(app)
+            .review()
+            .comments
+            .notes
+            .iter()
+            .map(|note| note.anchor.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        anchors,
+        [NoteAnchor::Line {
+            side: LineSide::New,
+            line: 6,
+            start_line: Some(1)
+        }]
+    );
+}
+
+/// Old-side lines beyond the patch that end on a removed line have no head
+/// twin: the composer says so before anything is typed, the conversation
+/// Comment now and a submission would send is refused with those words, ⌘↩
+/// keeps no GitHub draft, and a local note on them still saves.
+#[gpui::test]
+fn old_side_lines_ending_on_a_removed_line_stay_local(cx: &mut gpui::TestAppContext) {
+    use crate::pull_request_detail::github_placement::ENDS_ON_REMOVED_LINE;
+    use crate::pull_request_detail::post_outcome::PostOutcome;
+
+    let directory = tempfile::tempdir().unwrap();
+    let services = cached_services(cx, directory.path());
+    let (pane, visual) =
+        cx.add_window_view(|_, cx| shifted_fixture(services, NoteDestination::GitHub, cx));
+
+    // From the removed `b` (old 2) to the revealed `e` (old 5): kept on the old side.
+    let composed = compose(&pane, visual, LineSide::Old, 2, 5, "Why here?");
+    assert_eq!(composed.lines, (LineSide::Old, 5, Some(2)));
+    assert_eq!(composed.notice.as_deref(), Some(ENDS_ON_REMOVED_LINE));
+    assert_eq!(
+        ENDS_ON_REMOVED_LINE,
+        "These lines reach beyond one changed block and end on a removed line, which GitHub's API cannot take. Comment on the removed lines and the rest separately, or keep this as a local note."
+    );
+    assert_eq!(composed.thread.err(), Some(ENDS_ON_REMOVED_LINE));
+
+    // ⌘↩ keeps no GitHub draft; the editor stays and says why.
+    visual.update(|window, app| pane.update(app, |detail, cx| detail.save_editor(window, cx)));
+    visual.run_until_parked();
+    let (outcome, notes) = visual.update(|_, app| {
+        let review = pane.read(app).review();
+        (
+            review
+                .editor
+                .as_ref()
+                .and_then(|editor| editor.post_outcome.clone()),
+            review.comments.notes.len(),
+        )
+    });
+    assert_eq!(
+        outcome,
+        Some(PostOutcome::Failed(ENDS_ON_REMOVED_LINE.into()))
+    );
+    assert_eq!(notes, 0);
+
+    // As a local note it saves, on its old lines.
+    visual.update(|window, app| {
+        pane.update(app, |detail, cx| {
+            detail.set_comment_destination(NoteDestination::Local, cx);
+            detail.save_editor(window, cx);
+        });
+    });
+    visual.run_until_parked();
+    let saved = visual.update(|_, app| {
+        let review = pane.read(app).review();
+        (
+            review.editor.is_none(),
+            review
+                .comments
+                .notes
+                .iter()
+                .map(|note| (note.destination, note.anchor.clone()))
+                .collect::<Vec<_>>(),
+        )
+    });
+    assert_eq!(
+        saved,
+        (
+            true,
+            vec![(
+                NoteDestination::Local,
+                NoteAnchor::Line {
+                    side: LineSide::Old,
+                    line: 5,
+                    start_line: Some(2)
+                }
+            )]
+        )
+    );
+}
+
+/// Read back, a file comment linking new lines 5–7 at the head sits under
+/// new line 7 with its link left out of the shown text; one linking the
+/// base's old lines 4–6 (as no release wrote) is not anchored: it sits
+/// under the file header.
+#[gpui::test]
+fn file_comments_read_back_anchor_only_at_the_head(cx: &mut gpui::TestAppContext) {
+    use crate::pull_request_detail::card_place::CardPlace;
+    use crate::pull_request_detail::detail_row::DetailRow;
+
+    let file_thread = |id: &str, commit: &str, lines: &str| ReviewThread {
+        id: id.into(),
+        path: "a.txt".into(),
+        subject_type: ThreadSubjectType::File,
+        side: LineSide::New,
+        line: Some(1),
+        start_line: None,
+        original_line: Some(1),
+        is_resolved: false,
+        is_outdated: false,
+        permissions: ThreadPermissions::default(),
+        comments: vec![ThreadComment {
+            id: format!("C_{id}"),
+            url: String::new(),
+            author_login: "reviewer".into(),
+            author_avatar_url: String::new(),
+            body: format!("https://github.com/owner/repo/blob/{commit}/a.txt#{lines}\n\nWhy here?"),
+            created_at: String::new(),
+            is_pending: false,
+            can_update: true,
+            can_delete: true,
+        }],
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let services = cached_services(cx, directory.path());
+    let (pane, visual) = cx.add_window_view(|_, cx| {
+        let mut detail = shifted_fixture(services, NoteDestination::GitHub, cx);
+        let state = detail.review.comments.github.as_mut().unwrap();
+        state.threads = vec![
+            file_thread("T_head", HEAD, "L5-L7"),
+            file_thread("T_base", BASE, "L4-L6"),
+        ];
+        detail.rebuild_rows(ScrollAnchor::Top);
+        detail
+    });
+    let (places, head_body) = visual.update(|_, app| {
+        let detail = pane.read(app);
+        let rows = &detail.rows;
+        let places: Vec<_> = (0..rows.len())
+            .filter_map(|index| match rows.get(index) {
+                Some(DetailRow::CommentCard { card, place, .. }) => Some((index, card, place)),
+                _ => None,
+            })
+            .collect();
+        let head_body = detail
+            .review()
+            .comments
+            .document("C_T_head")
+            .is_some_and(|document| !format!("{document:?}").contains("github.com"));
+        (places, head_body)
+    });
+    // The base's card under the header (row 2, pushing every line a row
+    // down), the head's under new line 7 (`f`, now row 11).
+    assert_eq!(
+        places,
+        [(2, 1, CardPlace::UnderHeader), (12, 0, CardPlace::OnLine)]
+    );
+    assert!(head_body);
 }

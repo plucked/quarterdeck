@@ -28,13 +28,12 @@ impl PullRequestDetail {
     }
 
     /// What file comments' links are written against: the shown pull
-    /// request's repository and the shown head and base; `None` while no
-    /// pull request shows.
+    /// request's repository and the shown head; `None` while no pull
+    /// request shows.
     pub(super) fn file_comment_links(&self) -> Option<FileCommentLinks> {
         Some(FileCommentLinks::new(
             self.pull_request()?.repo.clone(),
             self.shown_head_sha.clone(),
-            self.shown_base_sha.clone(),
         ))
     }
 

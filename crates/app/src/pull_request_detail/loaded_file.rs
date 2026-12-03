@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use qd_cache::PatchFingerprint;
-use qd_diff::{ContextGap, DiffOptions, FileDiff, GapPlace, RevealedLines, SourceLines};
+use qd_diff::{
+    ContextGap, DiffOptions, FileDiff, GapPlace, LineOrigin, RevealedLines, SourceLines,
+};
 use qd_file_tree::{FileChange, FileFacets};
 use qd_github::PullRequestFile;
 use qd_syntax::DiffSyntax;
@@ -183,6 +185,36 @@ impl LoadedFile {
 
     pub fn filename(&self) -> &str {
         &self.file.filename
+    }
+
+    /// The new-side number of the unchanged line at `old_number`: a context
+    /// line the diff shows (the patch's or revealed), or a line a gap hides
+    /// (nothing changes in a gap, so its old numbers are its new ones
+    /// shifted by the gap's offset). `None` for a removed line, the old half
+    /// of a folded whitespace replacement (a different line on each side),
+    /// and a number in no hunk or gap.
+    pub fn unchanged_new_number(&self, old_number: u32) -> Option<u32> {
+        // Shown: the diff line with that old number says whether it is unchanged.
+        let shown = self
+            .diff
+            .hunks()
+            .iter()
+            .flat_map(|hunk| &hunk.lines)
+            .find(|line| line.old_number == Some(old_number));
+        if let Some(line) = shown {
+            return match line.origin {
+                LineOrigin::FoldedReplacement => None,
+                LineOrigin::Patch | LineOrigin::FileText => line.new_number,
+            };
+        }
+
+        // Hidden: its gap shifts it.
+        self.gaps.iter().find_map(|gap| {
+            let new_number = u32::try_from(i64::from(old_number) - gap.old_offset).ok()?;
+            let is_in_gap =
+                new_number >= gap.new_start && gap.new_end.is_none_or(|end| new_number < end);
+            is_in_gap.then_some(new_number)
+        })
     }
 
     /// Whether the file was moved or copied with its content unchanged:
