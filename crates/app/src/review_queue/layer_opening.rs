@@ -29,13 +29,26 @@ impl ReviewQueue {
         };
         let cache = self.services.cache.clone();
         let request = request.clone();
-        let number = request.number;
+        self.start_layer_opening(
+            request.number,
+            move || fetch_layer(&client, &cache, &request),
+            cx,
+        );
+    }
+
+    /// Starts opening layer `number`: `fetch` runs on the background
+    /// executor (`fetch_layer`: its GitHub request, then the cache), and its
+    /// answer lands in [`Self::finish_layer_opening`]. Replaces an opening
+    /// still running; any selection drops it.
+    pub(super) fn start_layer_opening(
+        &mut self,
+        number: u64,
+        fetch: impl FnOnce() -> anyhow::Result<PullRequest> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.layer_error = None;
         let task = cx.spawn(async move |queue, cx| {
-            let fetched = cx
-                .background_executor()
-                .spawn(async move { fetch_layer(&client, &cache, &request) })
-                .await;
+            let fetched = cx.background_executor().spawn(async move { fetch() }).await;
             queue
                 .update(cx, |queue, cx| {
                     queue.finish_layer_opening(fetched, cx);
@@ -50,8 +63,9 @@ impl ReviewQueue {
     /// when none runs), selected as a stack layer, or why it could not be
     /// opened. The answer may have been asked before a merge or close done
     /// here, so it never brings the old state back, nor, unless newer, a
-    /// close ([`listed_copy`]): one recorded while the fetch ran, and a copy
-    /// the queue knows (a pin, the Opened group).
+    /// close ([`listed_copy`]): one done this session (also while the fetch
+    /// ran, after it cached its answer), and a copy the queue knows (a pin,
+    /// the Opened group).
     pub(super) fn finish_layer_opening(
         &mut self,
         fetched: anyhow::Result<PullRequest>,
@@ -63,7 +77,7 @@ impl ReviewQueue {
         match fetched {
             Ok(fetched) => {
                 // A finish here outlives an answer asked before it.
-                let fetched = opening.after_finishes_meanwhile(fetched);
+                let fetched = self.services.cache.after_finishes_here(fetched);
                 let pull_request = match self.known_pull_request(fetched.id) {
                     Some(known) => listed_copy(known, &fetched),
                     None => fetched,

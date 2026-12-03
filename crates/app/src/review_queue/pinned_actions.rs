@@ -236,7 +236,9 @@ impl ReviewQueue {
         let still_awaited = reading
             .pull_requests
             .into_iter()
-            .filter(|read| awaited.contains(&read.id));
+            .filter(|read| awaited.contains(&read.id))
+            .map(|read| self.services.cache.after_finishes_here(read))
+            .collect::<Vec<_>>();
         for read in still_awaited {
             if !self.fetched.take_pinned_read(&read) {
                 continue;

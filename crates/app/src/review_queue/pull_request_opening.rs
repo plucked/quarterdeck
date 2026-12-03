@@ -92,10 +92,10 @@ impl ReviewQueue {
     /// Shows what the running open fetched: where a tab shows it, in its
     /// pin when it was a pin not read yet, else in the Opened group,
     /// selected either way, the typed target remembered as that pull
-    /// request; or why it could not be opened. A copy the queue knows
-    /// already (the selection, say, merged here while the fetch ran) takes
-    /// the answer by [`listed_copy`], so it never undoes a merge known
-    /// here nor, unless newer, a close.
+    /// request; or why it could not be opened. The answer is taken through
+    /// the session's finishes here, then into a copy the queue knows already
+    /// (the selection, say) by [`listed_copy`], so it never undoes a merge
+    /// done or known here nor, unless newer, a close.
     pub(super) fn finish_opening(
         &mut self,
         fetched: anyhow::Result<PullRequest>,
@@ -107,7 +107,8 @@ impl ReviewQueue {
         };
         match fetched {
             Ok(fetched) => {
-                // A known merge or close here outlives an answer asked before it.
+                // A merge or close here (this session, or on a known copy) outlives an answer asked before it.
+                let fetched = self.services.cache.after_finishes_here(fetched);
                 let pull_request = match self.known_pull_request(fetched.id) {
                     Some(known) => listed_copy(known, &fetched),
                     None => fetched,

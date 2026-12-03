@@ -176,3 +176,48 @@ fn an_opening_landing_after_a_merge_here_keeps_it_merged(cx: &mut TestAppContext
     });
     assert_eq!(title, "Renamed before the merge");
 }
+
+/// A pull request merged here while it showed as a stack layer without a
+/// cached row, left, then opened by number while GitHub still answers it
+/// open: it goes into the Opened group merged, the selection and the
+/// cached row too. Nothing in memory or the cache held the merge: the
+/// session's record of finishes does.
+#[gpui::test]
+fn an_opening_after_a_finish_without_a_cached_row_keeps_it_merged(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let (queue, cache, mut visual) = queue_window_from(
+        cx,
+        directory.path(),
+        &QueueSetup {
+            authored: &mine(),
+            ..QueueSetup::default()
+        },
+    );
+
+    // #9 shown as a stack layer, never cached, merged here; the reviewer moves on.
+    queue.update(&mut visual, |queue, cx| {
+        queue.select_pull_request(read_at(LAST_READ), SelectionOrigin::StackLayer, cx);
+        queue.on_pull_request_finished(9, PullRequestState::Merged, FINISHED_AT, cx);
+    });
+    visual.run_until_parked();
+    assert!(cache.lock().pull_request(9).unwrap().is_none());
+    click(&mut visual, "queue-pull-request-1");
+
+    // Opened by number: the fetch caches its answer from before the merge, which then lands.
+    let cached = cache.cache_pull_request_read(read_at(BEFORE_FINISH));
+    queue.update_in(&mut visual, |queue, window, cx| {
+        queue.opening = Some(OpeningPullRequest {
+            target: OpenTarget {
+                repo: third_gadget().repo,
+                number: 9,
+            },
+            _task: Task::ready(()),
+        });
+        queue.finish_opening(cached, window, cx);
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        states(&queue, &cache, &mut visual),
+        [PullRequestState::Merged; 3]
+    );
+}

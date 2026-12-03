@@ -43,9 +43,13 @@ impl ReviewQueue {
     /// `updated_at` wherever it is known (its rows, its Opened and pinned
     /// copies (saved), the selection when it is that one, its cached row),
     /// so the rows and the header say Merged or Closed as the Actions panel
-    /// does, and a lagging list copy is never newer. A read of the pins in
-    /// flight no longer takes its answer for it; a re-read of it as an
-    /// opened pull request in flight is dropped.
+    /// does, and a lagging list copy is never newer. The session's record
+    /// of finishes ([`crate::shared_cache::SharedCache::record_finish`])
+    /// keeps it for every direct read answering later (a layer's fetch, an
+    /// opening by number, a re-read, the pins' read, a Brief's layer read),
+    /// cached row or not. A read of the pins in flight no longer takes its
+    /// answer for it; a re-read of it as an opened pull request in flight
+    /// is dropped.
     pub(super) fn on_pull_request_finished(
         &mut self,
         id: u64,
@@ -53,12 +57,11 @@ impl ReviewQueue {
         finished_at: &str,
         cx: &mut Context<Self>,
     ) {
-        // A read of the pins, the Opened group or a layer asked before this finish must not bring the old state back.
+        // Remembered for the session: every direct read is taken through it, cached row or not.
+        self.services.cache.record_finish(id, state, finished_at);
+        // A read of the pins or the Opened group asked before this finish is dropped.
         self.pinned_read.awaited.remove(&id);
         self.opened_read.drop_read_of(id);
-        if let Some(opening) = &mut self.opening_layer {
-            opening.record_finish(id, state, finished_at);
-        }
         // Every copy in memory, by id; the opened and pinned lists are saved when they hold one.
         let copies = self.fetched.mark_finished(id, state, finished_at);
         self.lists.mark_finished(id, state, finished_at);

@@ -107,6 +107,8 @@ impl ReviewQueue {
         if awaited != Some(read.id) {
             return;
         }
+        // A merge or close here this session outlives an answer asked before it.
+        let read = self.services.cache.after_finishes_here(read);
 
         // The row's copy after the read; gone from the group meanwhile, or nothing new: nothing to show.
         let Some(copy) = self

@@ -1,18 +1,29 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use qd_cache::GitHubCache;
-use qd_github::PullRequest;
+use qd_github::{PullRequest, PullRequestState};
 
+use crate::finishes_here::FinishesHere;
 use crate::listed_copy::listed_copy;
 
 /// The cache, shared by the views and the background tasks they spawn, which
-/// end independently of each other. Clones share one connection.
+/// end independently of each other. Clones share one connection, and one
+/// record of the merges and closes done here this session, which every read
+/// cached through [`Self::cache_pull_request_read`] respects.
 #[derive(Clone)]
-pub struct SharedCache(Arc<Mutex<GitHubCache>>);
+pub struct SharedCache {
+    cache: Arc<Mutex<GitHubCache>>,
+    /// Behind its own lock, so recording a finish on the main thread never
+    /// waits for a database write.
+    finishes_here: Arc<Mutex<FinishesHere>>,
+}
 
 impl SharedCache {
     pub fn new(cache: GitHubCache) -> Self {
-        Self(Arc::new(Mutex::new(cache)))
+        Self {
+            cache: Arc::new(Mutex::new(cache)),
+            finishes_here: Arc::default(),
+        }
     }
 
     /// Locks the cache for one read or write.
@@ -21,11 +32,37 @@ impl SharedCache {
     /// or one SQLite transaction, so a panic while holding the lock leaves the
     /// database consistent.
     pub fn lock(&self) -> MutexGuard<'_, GitHubCache> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Locks the session's record of finishes here.
+    ///
+    /// A poisoned lock is used as is: a record is one push and one pop on a
+    /// queue of plain values, so a panic leaves it whole.
+    fn lock_finishes_here(&self) -> MutexGuard<'_, FinishesHere> {
+        self.finishes_here
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Remembers for the session that pull request `id` was merged or closed
+    /// here at `finished_at`, so no read answering later undoes it, also
+    /// when no cached row records it (`GitHubCache::set_finished_state`
+    /// changes nothing without one).
+    pub fn record_finish(&self, id: u64, state: PullRequestState, finished_at: &str) {
+        self.lock_finishes_here().record(id, state, finished_at);
+    }
+
+    /// `read` (a pull request just read from GitHub) as the merges and
+    /// closes done here this session leave it ([`FinishesHere::apply`]):
+    /// what a direct read is taken as before anything else.
+    pub fn after_finishes_here(&self, read: PullRequest) -> PullRequest {
+        self.lock_finishes_here().apply(read)
     }
 
     /// Caches `read`, a pull request just read from GitHub (its issue), as
-    /// the cached row takes it by [`listed_copy`]: a read asked before a
+    /// the session's finishes here ([`Self::after_finishes_here`]), then the
+    /// cached row take it by [`listed_copy`]: a read asked before a
     /// merge or close done here was recorded on the row (`set_finished_state`)
     /// can answer after it, so it never undoes a cached merge, nor a close
     /// unless the read is newer. The row is read and written under one
@@ -38,6 +75,8 @@ impl SharedCache {
     ///
     /// Blocking: runs on the background executor.
     pub fn cache_pull_request_read(&self, read: PullRequest) -> anyhow::Result<PullRequest> {
+        // A finish here this session first: it holds without a cached row.
+        let read = self.after_finishes_here(read);
         let mut cache = self.lock();
         // The row as cached, a finish recorded here included.
         let cached = cache.pull_request(read.id).ok().flatten();
@@ -56,7 +95,7 @@ impl SharedCache {
 
 #[cfg(test)]
 mod tests {
-    use qd_github::{PullRequestState, RepoRef, User};
+    use qd_github::{RepoRef, User};
 
     use super::*;
 
@@ -137,5 +176,19 @@ mod tests {
             .cache_pull_request_read(pull_request(3, PullRequestState::Closed, "t2"))
             .unwrap();
         assert_eq!(cached(&cache, 3), (PullRequestState::Closed, "t2".into()));
+    }
+
+    /// A merge here recorded for the session, on a pull request with no
+    /// cached row: a lagging read is cached merged, with the finish time.
+    #[test]
+    fn a_read_never_undoes_a_finish_here_without_a_cached_row() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache = SharedCache::new(GitHubCache::open(&directory.path().join("cache")).unwrap());
+        cache.record_finish(4, PullRequestState::Merged, "t5");
+        let copy = cache
+            .cache_pull_request_read(pull_request(4, PullRequestState::Open, "t4"))
+            .unwrap();
+        assert_eq!(copy.state, PullRequestState::Merged);
+        assert_eq!(cached(&cache, 4), (PullRequestState::Merged, "t5".into()));
     }
 }
