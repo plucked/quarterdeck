@@ -150,6 +150,46 @@ fn a_lagging_read_keeps_a_close_here_until_a_newer_reopen(cx: &mut TestAppContex
     );
 }
 
+/// A pin whose cached row is gone (a placeholder) closed here, then read
+/// by a later read of the pins whose answer is from before the close: it
+/// stays closed in its row, the selection and the cached row.
+#[gpui::test]
+fn a_pin_without_a_cached_row_keeps_a_close_here(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let (queue, cache, mut visual) = queue_window_from(
+        cx,
+        directory.path(),
+        &QueueSetup {
+            authored: &mine(),
+            pins_without_rows: &[PinnedPullRequest {
+                id: 9,
+                repo: third_gadget().repo,
+                number: 9,
+            }],
+            ..QueueSetup::default()
+        },
+    );
+    assert!(cache.lock().pull_request(9).unwrap().is_none());
+
+    // Shown (as a stack layer would show it), closed here: no row to record the close on.
+    queue.update(&mut visual, |queue, cx| {
+        queue.select_pull_request(read_at(BEFORE_FINISH), SelectionOrigin::Pinned, cx);
+        queue.on_pull_request_finished(9, PullRequestState::Closed, FINISHED_AT, cx);
+    });
+    visual.run_until_parked();
+
+    // The next read of the pins brings it open, from before the close.
+    queue.update(&mut visual, |queue, cx| {
+        queue.pinned_read.awaited = [9].into();
+        queue.apply_pinned_reading(reading(vec![read_at(BEFORE_FINISH)]), cx);
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        states(&queue, &cache, &mut visual),
+        [PullRequestState::Closed; 3]
+    );
+}
+
 /// Whether a refresh ran since the status was set to idle: offline, a
 /// refresh says at once that GitHub is not reachable.
 fn has_refreshed(queue: &Entity<ReviewQueue>, visual: &mut VisualTestContext) -> bool {

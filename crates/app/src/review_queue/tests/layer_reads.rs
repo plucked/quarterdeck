@@ -1,7 +1,8 @@
 use gpui::{Entity, Task, TestAppContext, VisualTestContext};
-use qd_github::{PullRequest, PullRequestState};
+use qd_github::{PullRequest, PullRequestState, StackMembership};
 
-use super::queue_window::{click, queue_window, selection, third_gadget};
+use super::queue_window::{click, mine, queue_window, selection, third_gadget};
+use crate::pull_request_detail::LayerRequest;
 use crate::review_queue::ReviewQueue;
 use crate::review_queue::opening_layer::OpeningLayer;
 use crate::review_queue::selection_origin::SelectionOrigin;
@@ -243,4 +244,84 @@ fn a_replaced_layer_opening_keeps_a_close_here(cx: &mut TestAppContext) {
             PullRequestState::Closed
         )
     );
+}
+
+/// The layer request the detail sends for gizmos#9.
+fn layer_request() -> LayerRequest {
+    LayerRequest {
+        repo: third_gadget().repo,
+        number: 9,
+        membership: StackMembership {
+            number: 4,
+            position: 2,
+            size: 3,
+            base_ref: "main".into(),
+        },
+    }
+}
+
+/// `open_layer` as far as it runs offline: a listed layer is selected from
+/// its list; one in no list says it needs GitHub. The opening it starts with
+/// a client runs its fetch on the background executor and lands it in
+/// `finish_layer_opening`: here a stand-in fetch, caching like `fetch_layer`,
+/// whose answer is from before a merge done here; the layer opens merged.
+#[gpui::test]
+fn opening_a_layer_runs_its_fetch_into_the_selection(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let (queue, cache, mut visual) = uncached_layer_selected(cx, directory.path());
+    queue.update(&mut visual, |queue, cx| {
+        queue.on_pull_request_finished(9, PullRequestState::Merged, FINISHED_AT, cx);
+    });
+    visual.run_until_parked();
+
+    // A listed layer: selected from its list, no fetch.
+    let mut listed = layer_request();
+    listed.repo = mine()[1].repo.clone();
+    listed.number = 2;
+    queue.update(&mut visual, |queue, cx| queue.open_layer(&listed, cx));
+    visual.run_until_parked();
+    assert_eq!(
+        selection(&queue, &mut visual),
+        (Some(2), SelectionOrigin::Listed)
+    );
+
+    // In no list, offline: it says why, and starts nothing.
+    queue.update(&mut visual, |queue, cx| {
+        queue.open_layer(&layer_request(), cx);
+    });
+    visual.run_until_parked();
+    let (opening, error) = queue.read_with(&visual, |queue, _| {
+        (
+            queue.opening_layer(),
+            queue.layer_error().map(ToString::to_string),
+        )
+    });
+    assert_eq!(opening, None);
+    assert_eq!(
+        error.as_deref(),
+        Some("Opening a layer that is in no list needs GitHub.")
+    );
+
+    // With a client: the fetch runs and its lagging answer lands merged.
+    let fetch_cache = cache.clone();
+    queue.update(&mut visual, |queue, cx| {
+        queue.start_layer_opening(
+            9,
+            move || fetch_cache.cache_pull_request_read(layer_read_at(BEFORE_FINISH)),
+            cx,
+        );
+        assert_eq!(queue.opening_layer(), Some(9));
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        states(&queue, &cache, &mut visual),
+        (
+            Some(9),
+            SelectionOrigin::StackLayer,
+            PullRequestState::Merged,
+            PullRequestState::Merged
+        )
+    );
+    let opening = queue.read_with(&visual, |queue, _| queue.opening_layer());
+    assert_eq!(opening, None);
 }
