@@ -40,7 +40,13 @@ impl SingleComment {
                 path,
                 lines,
                 body,
-            } => Ok(client.add_single_comment(pull_request_node_id, head_sha, path, *lines, body)?),
+            } => Ok(client.add_single_comment(
+                pull_request_node_id,
+                head_sha,
+                path,
+                *lines,
+                body,
+            )?),
             Self::Reply {
                 pull_request_node_id,
                 thread_id,

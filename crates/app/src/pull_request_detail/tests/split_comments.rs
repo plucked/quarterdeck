@@ -389,7 +389,7 @@ fn folded_export_fixture(
     detail
 }
 
-fn expect_anchor(
+pub(super) fn expect_anchor(
     pane: &gpui::Entity<PullRequestDetail>,
     side: LineSide,
     first: Option<u32>,
@@ -404,7 +404,7 @@ fn expect_anchor(
     });
 }
 
-fn click(id: &'static str, modifiers: Modifiers, visual: &mut gpui::VisualTestContext) {
+pub(super) fn click(id: &'static str, modifiers: Modifiers, visual: &mut gpui::VisualTestContext) {
     let at = visual
         .debug_bounds(id)
         .unwrap_or_else(|| panic!("missing {id}"))
@@ -414,7 +414,7 @@ fn click(id: &'static str, modifiers: Modifiers, visual: &mut gpui::VisualTestCo
     visual.run_until_parked();
 }
 
-fn drag(from: &'static str, to: &'static str, visual: &mut gpui::VisualTestContext) {
+pub(super) fn drag(from: &'static str, to: &'static str, visual: &mut gpui::VisualTestContext) {
     let first = visual.debug_bounds(from).unwrap().center() + point(px(80.), px(0.));
     let last = visual.debug_bounds(to).unwrap().center() + point(px(93.), px(0.));
     visual.simulate_mouse_down(first, MouseButton::Left, Modifiers::default());

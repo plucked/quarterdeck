@@ -9,6 +9,12 @@ pub struct RawPatchLine<'a> {
 }
 
 impl<'a> RawPatchLine<'a> {
+    /// Which of the patch's hunks the line is in, counted from 1 in patch
+    /// order: two lines with the same number are in one hunk.
+    pub fn hunk(&self) -> usize {
+        self.hunk
+    }
+
     /// Walks each hunk once, retaining the source spelling and coordinates before display folding.
     pub fn in_patch(patch: &'a str) -> impl Iterator<Item = Self> {
         let mut hunk = 0;

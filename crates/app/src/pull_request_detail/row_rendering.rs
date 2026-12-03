@@ -454,7 +454,7 @@ impl PullRequestDetail {
         content: Div,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let Some(at) = DiffLineRef::on_patch(file, column, line) else {
+        let Some(at) = DiffLineRef::on_line(file, column, line) else {
             return content.into_any_element();
         };
         let (group, button_id, tooltip) = match column {

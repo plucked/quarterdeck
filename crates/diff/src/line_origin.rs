@@ -9,7 +9,9 @@ pub enum LineOrigin {
     /// context when whitespace is ignored. Each number still identifies a
     /// separate side of the original patch.
     FoldedReplacement,
-    /// An unchanged line revealed from the file's text, outside the patch:
-    /// GitHub takes no review comment on it.
+    /// An unchanged line revealed from the file's text, outside the patch.
+    /// It takes comments like any shown line; GitHub's API takes none on it
+    /// as a line comment, so the app sends one there as a comment on the
+    /// file that links the lines.
     FileText,
 }

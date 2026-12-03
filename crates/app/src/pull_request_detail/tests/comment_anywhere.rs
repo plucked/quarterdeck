@@ -1,0 +1,113 @@
+//! Comments on any shown line: lines revealed from the file take a comment
+//! like the patch's lines, and a range can run over a former hunk boundary.
+
+use gpui::{Context, Modifiers};
+use qd_cache::{DiffLayout, NoteAnchor, NoteDestination, ReviewScope, UiStateStore};
+use qd_github::{LineSide, PullRequestFile};
+
+use super::cached_review::{cached_services, pull_request};
+use super::split_comments::{click, drag, expect_anchor};
+use crate::app_services::AppServices;
+use crate::pull_request_detail::PullRequestDetail;
+use crate::pull_request_detail::changed_files::ChangedFiles;
+use crate::pull_request_detail::loaded_file::LoadedFile;
+use crate::pull_request_detail::scroll_anchor::ScrollAnchor;
+use crate::ui_state::UiStateRecorder;
+
+/// Two hunks of a ten-line file (lines 2 and 8 changed).
+const PATCH: &str = "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n@@ -7,3 +7,3 @@\n g\n-h\n+H\n i";
+/// The file after the change.
+const TEXT: &str = "a\nB\nc\nd\ne\nf\ng\nH\ni\nj\n";
+
+/// Pull request 1 at head `head` and base `base`, its one file shown
+/// unified with lines 4–6 revealed between its two hunks, which joins them;
+/// new comments go to `destination`.
+///
+/// Rows: 0 summary, 1 file header, 2 hunk header, 3 `a`, 4 `-b`, 5 `+B`,
+/// 6 `c`, 7–9 `d e f` (revealed), 10 `g`, 11 `-h`, 12 `+H`, 13 `i`, then
+/// the bar over the hidden last line; an open composer or a card adds a row
+/// under its line.
+pub(super) fn revealed_fixture(
+    services: AppServices,
+    destination: NoteDestination,
+    cx: &mut Context<PullRequestDetail>,
+) -> PullRequestDetail {
+    let mut detail = PullRequestDetail::new(services, cx);
+    detail.pull_request = Some(pull_request(1, "version"));
+    detail.diff_settings.layout = DiffLayout::Unified;
+    let file = PullRequestFile {
+        filename: "a.txt".into(),
+        previous_filename: None,
+        status: "modified".into(),
+        additions: 2,
+        deletions: 2,
+        patch: Some(PATCH.into()),
+        sha: None,
+    };
+    let loaded =
+        LoadedFile::build_revealing(file, detail.diff_settings.diff_options(), TEXT, 4..7).unwrap();
+    detail.changed_files = Some(ChangedFiles::Loaded(vec![loaded]));
+    detail.viewed_scope = Some(ReviewScope::PullRequest(1));
+    detail.shown_head_sha = Some("head".into());
+    detail.shown_base_sha = Some("base".into());
+    detail.review.comments.head_sha = Some("head".into());
+    detail.review.comments.base_sha = Some("base".into());
+    detail.set_comment_destination(destination, cx);
+    detail.rebuild_rows(ScrollAnchor::Top);
+    detail
+}
+
+/// A revealed line's `+` opens a composer on it, Shift-click stretches the
+/// comment into the next hunk, and the local note saves with those lines
+/// and the code shown around them.
+#[gpui::test]
+fn revealed_lines_take_comments_and_ranges_cross_former_hunk_boundaries(
+    cx: &mut gpui::TestAppContext,
+) {
+    let directory = tempfile::tempdir().unwrap();
+    let services = cached_services(cx, directory.path());
+    let (pane, visual) =
+        cx.add_window_view(|_, cx| revealed_fixture(services, NoteDestination::Local, cx));
+
+    // The revealed line `e` (new line 5) opens a composer on itself.
+    click("comment-line-8", Modifiers::default(), visual);
+    expect_anchor(&pane, LineSide::New, None, 5, visual);
+
+    // Shift-click on `+H` (new line 8, a row lower under the open composer)
+    // stretches it over the old hunk boundary.
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    click("comment-line-13", shift, visual);
+    expect_anchor(&pane, LineSide::New, Some(5), 8, visual);
+
+    // Saved, the note keeps those lines and quotes the code shown around them.
+    visual.simulate_input("Rename these");
+    visual.update(|window, app| pane.update(app, |detail, cx| detail.save_editor(window, cx)));
+    visual.run_until_parked();
+    visual.update(|_, app| app.global_mut::<UiStateRecorder>().flush_on_quit());
+    let notes = UiStateStore::open(&directory.path().join("cache"))
+        .unwrap()
+        .review_notes(&ReviewScope::PullRequest(1), NoteDestination::Local)
+        .unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0].anchor,
+        NoteAnchor::Line {
+            side: LineSide::New,
+            line: 8,
+            start_line: Some(5)
+        }
+    );
+    assert_eq!(
+        notes[0].excerpt.as_deref(),
+        Some(" c\n d\n e\n f\n g\n-h\n+H\n")
+    );
+
+    // A drag from the first hunk's context over the revealed lines into the
+    // second hunk's context selects them all.
+    drag("comment-line-6", "comment-line-10", visual);
+    click("selected-lines-comment", Modifiers::default(), visual);
+    expect_anchor(&pane, LineSide::New, Some(3), 7, visual);
+}

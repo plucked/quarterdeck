@@ -9,7 +9,7 @@
 //! and the side panel's Files, Review, Actions (merge, close) and Checks tabs.
 //!
 //! Files:
-//! - `tests/`: interaction scenarios for diff Find, split comment anchors, conversation cards, Comment now and the prompt filter's result.
+//! - `tests/`: interaction scenarios for diff Find, split comment anchors, comments on revealed lines, conversation cards, Comment now and the prompt filter's result.
 //! - `review_publication_gate.rs`: nonblocking arbitration of cancellation and durable publication.
 //! - `review_run_id.rs`: unique identities for concurrent review agent generations.
 //! - `review_agent_task.rs`: generation identity, snapshot and cancellation owned by a live task.
@@ -78,7 +78,7 @@
 //! - `detail_event.rs`: `DetailEvent`, what the view tells its owner.
 //! - `layer_request.rs`: `LayerRequest`, a stack layer to show, with its place in the stack.
 //! - `diff_selection.rs`: `DiffSelection`, a text selection in one code column of the diff.
-//! - `selected_comment_range.rs`: a drag selection mapped to commentable patch lines.
+//! - `selected_comment_range.rs`: a drag selection mapped to lines shown together, which a comment can take.
 //! - `selected_diff_text.rs`: the code a selection covers, as copied.
 //! - `selection_granularity.rs`: `SelectionGranularity`, what a press selects by its click count.
 //! - `parsed_description.rs`: `ParsedDescription`, the description of one version, parsed once.

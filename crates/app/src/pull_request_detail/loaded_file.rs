@@ -52,6 +52,24 @@ impl LoadedFile {
         Self::at_revision(file, options, None)
     }
 
+    /// Builds the file's diff with `options`, showing the lines `revealed`
+    /// (new-side numbers, end excluded) of its text `text`, as if the reader
+    /// revealed them; `None` when `text` is not what the patch leads to.
+    #[cfg(test)]
+    pub fn build_revealing(
+        file: PullRequestFile,
+        options: DiffOptions,
+        text: &str,
+        revealed: std::ops::Range<u32>,
+    ) -> Option<Self> {
+        let mut lines = RevealedLines::default();
+        lines.reveal(revealed);
+        Self::build(file, options).with_context(FileContext {
+            source: Arc::new(SourceLines::parse(text)),
+            revealed: lines,
+        })
+    }
+
     pub fn at_revision(
         file: PullRequestFile,
         options: DiffOptions,

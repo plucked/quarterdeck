@@ -181,3 +181,79 @@ pub(super) fn code_excerpt(
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use qd_diff::{DiffOptions, WhitespaceMode};
+    use qd_github::PullRequestFile;
+
+    use super::*;
+
+    /// Two hunks of a ten-line file (lines 2 and 8 changed).
+    const PATCH: &str = "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n@@ -7,3 +7,3 @@\n g\n-h\n+H\n i";
+    /// The file after the change.
+    const TEXT: &str = "a\nB\nc\nd\ne\nf\ng\nH\ni\nj\n";
+
+    /// The file with lines `revealed` (new numbers, end excluded) shown.
+    fn revealing(revealed: std::ops::Range<u32>, options: DiffOptions) -> LoadedFile {
+        let file = PullRequestFile {
+            filename: "a.txt".into(),
+            previous_filename: None,
+            status: "modified".into(),
+            additions: 2,
+            deletions: 2,
+            patch: Some(PATCH.into()),
+            sha: None,
+        };
+        LoadedFile::build_revealing(file, options, TEXT, revealed).unwrap()
+    }
+
+    /// A note on revealed lines quotes them as context, with the two lines
+    /// above it, revealed or from the patch.
+    #[test]
+    fn excerpt_of_revealed_lines_is_context() {
+        let file = revealing(4..7, DiffOptions::default());
+        assert_eq!(
+            code_excerpt(&file, LineSide::New, 5, 6).as_deref(),
+            Some(" c\n d\n e\n f\n")
+        );
+        let below = revealing(10..11, DiffOptions::default());
+        assert_eq!(
+            code_excerpt(&below, LineSide::New, 10, 10).as_deref(),
+            Some("+H\n i\n j\n")
+        );
+    }
+
+    /// A range across the former boundary of two hunks joined by revealed
+    /// lines quotes every line between, changes included, in diff order,
+    /// with whitespace folding on too.
+    #[test]
+    fn excerpt_across_a_former_hunk_boundary() {
+        for whitespace in [WhitespaceMode::Show, WhitespaceMode::Ignore] {
+            let file = revealing(
+                4..7,
+                DiffOptions {
+                    whitespace,
+                    ..DiffOptions::default()
+                },
+            );
+            assert_eq!(
+                code_excerpt(&file, LineSide::New, 3, 8).as_deref(),
+                Some("-b\n+B\n c\n d\n e\n f\n g\n-h\n+H\n"),
+                "{whitespace:?}"
+            );
+            assert_eq!(
+                code_excerpt(&file, LineSide::Old, 6, 8).as_deref(),
+                Some(" d\n e\n f\n g\n-h\n"),
+                "{whitespace:?}"
+            );
+        }
+    }
+
+    /// Lines the diff does not show have no excerpt.
+    #[test]
+    fn no_excerpt_for_lines_not_shown() {
+        let file = revealing(10..11, DiffOptions::default());
+        assert_eq!(code_excerpt(&file, LineSide::New, 5, 5), None);
+    }
+}

@@ -8,7 +8,9 @@ use super::diff_selection::DiffSelection;
 use super::loaded_file::LoadedFile;
 use super::selected_diff_text::row_code_line;
 
-/// Maps a multiline text selection to consecutive source lines on a single side of one patch hunk.
+/// Maps a multiline text selection to consecutive source lines on a single
+/// side, shown together in one hunk of the displayed diff (revealed lines
+/// included).
 pub(super) fn selected_comment_range(
     selection: DiffSelection,
     rows: &DetailRowList,
@@ -36,14 +38,14 @@ pub(super) fn selected_comment_range(
                 // A filler in this split column has no source line.
                 continue;
             };
-            let number = DiffLineRef::patch_number(line, selection.side, side)?;
+            let number = DiffLineRef::comment_number(line, selection.side, side)?;
             match &mut range {
                 None => range = Some(CommentRange::ending_at(file, side, number, None)),
                 Some(range) if range.last.checked_add(1) == Some(number) => range.last = number,
                 Some(_) => return None,
             }
         }
-        range.filter(|range| range.first < range.last && range.in_patch(&files[file]))
+        range.filter(|range| range.first < range.last && range.is_shown_together(&files[file]))
     })
 }
 
@@ -119,7 +121,10 @@ mod tests {
         );
     }
 
-    /// A drag across both unified change sides or two original patch hunks cannot form one anchor.
+    /// A drag across both unified change sides cannot form one anchor, nor
+    /// one across two hunks the diff shows apart (a hunk header between).
+    /// Lines shown together are another matter: see
+    /// `selects_across_hunks_joined_by_revealed_lines`.
     #[test]
     fn rejects_mixed_unified_sides_and_hunk_boundaries() {
         let (rows, files) = rows_for(DiffLayout::Unified);
@@ -129,6 +134,49 @@ mod tests {
         assert_eq!(
             selected(selection(DiffSide::Unified, 5, 7)),
             Some(CommentRange::ending_at(0, LineSide::New, 23, Some(21)))
+        );
+    }
+
+    /// A drag over lines revealed between two hunks, from the first hunk's
+    /// context into the second's, selects them all: they are shown together,
+    /// though no hunk of GitHub's patch holds them all.
+    #[test]
+    fn selects_across_hunks_joined_by_revealed_lines() {
+        let patch = "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n@@ -7,3 +7,3 @@\n g\n-h\n+H\n i";
+        let file = PullRequestFile {
+            filename: "file".into(),
+            previous_filename: None,
+            status: "modified".into(),
+            additions: 2,
+            deletions: 2,
+            patch: Some(patch.into()),
+            sha: None,
+        };
+        let files = vec![
+            LoadedFile::build_revealing(
+                file,
+                qd_diff::DiffOptions::default(),
+                "a\nB\nc\nd\ne\nf\ng\nH\ni\nj\n",
+                4..7,
+            )
+            .unwrap(),
+        ];
+        let rows = DetailRowList::group(
+            &[0],
+            &[0].into(),
+            &files,
+            &FileReviewState::default(),
+            DiffViewSettings::default(),
+            &CommentPlacement::default(),
+        );
+        // Rows: header, hunk header, a, -b, +B, c, d, e, f, g, -h, +H, i.
+        assert_eq!(
+            selected_comment_range(selection(DiffSide::Unified, 5, 9), &rows, &files),
+            Some(CommentRange::ending_at(0, LineSide::New, 7, Some(3)))
+        );
+        assert_eq!(
+            selected_comment_range(selection(DiffSide::Unified, 6, 8), &rows, &files),
+            Some(CommentRange::ending_at(0, LineSide::New, 6, Some(4)))
         );
     }
 }
