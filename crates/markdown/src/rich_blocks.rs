@@ -3,7 +3,8 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Tag};
 
-use crate::{BlockFormat, MarkdownFence};
+use crate::block_containers::BlockContainers;
+use crate::{BlockFormat, LazyLine, MarkdownFence};
 
 /// Delimiters that the Markdown parser recognized as formatting for a logical line.
 #[derive(Default)]
@@ -11,11 +12,15 @@ pub struct RichBlocks {
     prefixes: BTreeMap<usize, Vec<(BlockFormat, Range<usize>)>>,
     fences: Vec<MarkdownFence>,
     items: Vec<(Range<usize>, Range<usize>)>,
+    containers: BlockContainers,
+    /// Lines the parser read as lazy continuations, by row; filled once parsing ends.
+    lazy_lines: Vec<LazyLine>,
 }
 
 impl RichBlocks {
     /// Records only parsed block markers, keeping similar-looking text inside code literal.
     pub(crate) fn record(&mut self, event: &Event<'_>, outer: &Range<usize>, source: &str) {
+        self.containers.record(event, outer, source);
         let raw = &source[outer.clone()];
         let marker = match event {
             Event::Start(Tag::Heading { .. }) if raw.starts_with('#') => {
@@ -46,6 +51,20 @@ impl RichBlocks {
     pub(crate) fn quote(&mut self, source: &str, marker: Range<usize>) {
         let end = marker.end + usize::from(source[marker.end..].starts_with([' ', '\t']));
         self.add(source, BlockFormat::Quote, marker.start..end);
+    }
+
+    /// Works out the lazy continuation lines once every quote and item has been recorded.
+    pub(crate) fn finish(&mut self, source: &str) {
+        self.lazy_lines = self.containers.lazy_lines(source);
+    }
+
+    /// The lazy continuation line starting at `row`, if the parser read it as one: inside a
+    /// quote or list item, without all the markers or indentation that would show it.
+    pub fn lazy_line(&self, row: usize) -> Option<&LazyLine> {
+        self.lazy_lines
+            .binary_search_by_key(&row, |line| line.row)
+            .ok()
+            .map(|index| &self.lazy_lines[index])
     }
 
     pub(crate) fn record_fence(&mut self, fence: MarkdownFence) {

@@ -4,17 +4,30 @@ use gpui::Context;
 use qd_markdown::BlockFormat;
 
 use super::TextArea;
+use super::block_edit::{BlockChange, BlockEdit};
 use super::markdown_format::MarkdownFormat;
-use super::text_boundaries::line_start;
+use super::text_boundaries::{line_end, line_start};
 
 impl MarkdownFormat {
-    fn block_format(self) -> Option<BlockFormat> {
+    pub(super) fn block_format(self) -> Option<BlockFormat> {
         Some(match self {
             Self::Heading => BlockFormat::Heading,
             Self::Quote => BlockFormat::Quote,
             Self::Bullets => BlockFormat::Bullets,
             Self::Numbered => BlockFormat::Numbered,
             Self::Checklist => BlockFormat::Checklist,
+            _ => return None,
+        })
+    }
+
+    /// The Markdown prefix this block format writes on the `number`th touched row.
+    fn block_prefix(self, number: usize) -> Option<String> {
+        Some(match self {
+            Self::Heading => "### ".to_owned(),
+            Self::Quote => "> ".to_owned(),
+            Self::Bullets => "- ".to_owned(),
+            Self::Checklist => "- [ ] ".to_owned(),
+            Self::Numbered => format!("{number}. "),
             _ => return None,
         })
     }
@@ -131,29 +144,28 @@ impl TextArea {
                     (fence.outer.start..fence.code.start, String::new()),
                     (fence.code.end..fence.outer.end, String::new()),
                 ];
-                self.edit_block_markers(&cuts, cx);
+                let text = self.text();
+                let rows = [
+                    line_start(text, fence.outer.start),
+                    line_start(text, fence.outer.end.saturating_sub(1)),
+                ];
+                self.edit_block_markers(&cuts, &rows, BlockChange::Removed, cx);
             }
             return true;
         }
-        let prefix = match format {
-            MarkdownFormat::Heading => "### ",
-            MarkdownFormat::Quote => "> ",
-            MarkdownFormat::Bullets => "- ",
-            MarkdownFormat::Checklist => "- [ ] ",
-            MarkdownFormat::Numbered | MarkdownFormat::CodeBlock => "",
-            _ => return false,
-        };
         if format == MarkdownFormat::CodeBlock {
             return false; // Normal insertion already chooses a fence longer than the selected code.
         }
+        let Some(kind) = format.block_format() else {
+            return false;
+        };
         let remove = self.rich_block_active(format);
-        let edits = touched_rows(self.text(), &selection)
+        let rows = touched_rows(self.text(), &selection).collect::<Vec<_>>();
+        let edits = rows
+            .iter()
             .enumerate()
-            .filter_map(|(index, row)| {
-                if let Some(existing) = format
-                    .block_format()
-                    .and_then(|kind| rich.blocks.prefix(row, kind))
-                {
+            .filter_map(|(index, &row)| {
+                if let Some(existing) = rich.blocks.prefix(row, kind) {
                     return remove.then(|| (existing.clone(), String::new()));
                 }
                 let marker = if is_list(format) {
@@ -161,53 +173,62 @@ impl TextArea {
                 } else {
                     None
                 };
-                let replacement = if format == MarkdownFormat::Numbered {
-                    format!("{}. ", index + 1)
-                } else {
-                    prefix.to_string()
-                };
-                Some((marker.unwrap_or(row..row), replacement))
+                Some((marker.unwrap_or(row..row), format.block_prefix(index + 1)?))
             })
             .collect::<Vec<_>>();
-        self.edit_block_markers(&edits, cx);
+        let change = if remove {
+            BlockChange::Removed
+        } else {
+            BlockChange::Applied(kind)
+        };
+        self.edit_block_markers(&edits, &rows, change, cx);
         true
     }
 
-    /// Applies all marker changes as one undo step, retaining the caret and selection direction.
-    fn edit_block_markers(&mut self, edits: &[(Range<usize>, String)], cx: &mut Context<Self>) {
-        let (Some((first, _)), Some((last, _))) = (edits.first(), edits.last()) else {
+    /// Adds `format`'s prefix to every touched row of the Markdown source (the Markdown tab,
+    /// plain notes), with the same blank lines as in Rich text.
+    pub(super) fn prefix_rows(&mut self, format: MarkdownFormat, cx: &mut Context<Self>) {
+        let Some(kind) = format.block_format() else {
+            return;
+        };
+        let rows = touched_rows(self.text(), &self.selected_range).collect::<Vec<_>>();
+        let edits = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &row)| Some((row..row, format.block_prefix(index + 1)?)))
+            .collect::<Vec<_>>();
+        self.edit_block_markers(&edits, &rows, BlockChange::Applied(kind), cx);
+    }
+
+    /// Applies all marker changes on `rows` (their starts, in order) as one undo step, with the
+    /// blank lines that keep them apart from their neighbours, retaining the caret and
+    /// selection direction.
+    fn edit_block_markers(
+        &mut self,
+        edits: &[(Range<usize>, String)],
+        rows: &[usize],
+        change: BlockChange,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else {
             return;
         };
         let text = self.text();
-        let range = first.start..last.end;
-        let mut cursor = range.start;
-        let mut replacement = String::new();
-        for (marker, insert) in edits {
-            replacement.push_str(&text[cursor..marker.start]);
-            replacement.push_str(insert);
-            cursor = marker.end;
-        }
-        let selection =
-            remap(self.selected_range.start, edits)..remap(self.selected_range.end, edits);
+        let Some(edit) = BlockEdit::plan(
+            text,
+            edits,
+            first..line_end(text, last),
+            change,
+            &self.selected_range,
+        ) else {
+            return;
+        };
         let reversed = self.selection_reversed;
-        self.replace(range, &replacement, cx);
-        self.selected_range = selection;
+        self.replace(edit.range, &edit.replacement, cx);
+        self.selected_range = edit.selection;
         self.selection_reversed = reversed;
         self.finish_edit_selection();
     }
-}
-
-/// Translates an original source boundary through sorted, nonoverlapping replacements.
-fn remap(offset: usize, edits: &[(Range<usize>, String)]) -> usize {
-    let mut mapped = offset;
-    for (marker, insert) in edits {
-        if offset < marker.start {
-            break;
-        }
-        mapped -= offset.min(marker.end) - marker.start;
-        mapped += insert.len();
-    }
-    mapped
 }
 
 #[cfg(test)]
@@ -260,7 +281,10 @@ mod tests {
         });
     }
 
-    /// A mixed list normalizes every selected row without duplicating markers or damaging a checked item.
+    /// A mixed list normalizes every selected row without duplicating markers or damaging a
+    /// checked item. The line after the list is not glued under its last item (where it would
+    /// be a lazy continuation of that item): a blank line keeps it apart, and toggling the list
+    /// off again leaves that blank line.
     #[gpui::test]
     fn changes_between_list_formats_preserve_other_lines(cx: &mut TestAppContext) {
         let editor = cx.new(|cx| TextArea::comment("", cx));
@@ -270,12 +294,12 @@ mod tests {
             area.selected_range = 6..area.text().find("next").unwrap();
             area.selection_reversed = true;
             MarkdownFormat::Checklist.apply(area, cx);
-            assert_eq!(area.text(), "- [X] checked\n- [ ] other\nnext");
+            assert_eq!(area.text(), "- [X] checked\n- [ ] other\n\nnext");
             assert!(area.selection_reversed);
             MarkdownFormat::Numbered.apply(area, cx);
-            assert_eq!(area.text(), "1. checked\n2. other\nnext");
+            assert_eq!(area.text(), "1. checked\n2. other\n\nnext");
             MarkdownFormat::Numbered.apply(area, cx);
-            assert_eq!(area.text(), "checked\nother\nnext");
+            assert_eq!(area.text(), "checked\nother\n\nnext");
             assert_eq!(
                 &area.text()[area.selected_range.clone()],
                 "checked\nother\n"

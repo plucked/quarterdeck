@@ -1,7 +1,6 @@
 use gpui::Context;
 
 use super::TextArea;
-use super::text_boundaries::line_start;
 
 /// The GitHub Markdown that a toolbar button applies to the current selection.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -125,11 +124,9 @@ impl MarkdownFormat {
                 );
             }
             Self::Link => insert_link(area, cx),
-            Self::Heading => prefix_lines(area, |_| "### ".into(), cx),
-            Self::Quote => prefix_lines(area, |_| "> ".into(), cx),
-            Self::Bullets => prefix_lines(area, |_| "- ".into(), cx),
-            Self::Numbered => prefix_lines(area, |number| format!("{number}. "), cx),
-            Self::Checklist => prefix_lines(area, |_| "- [ ] ".into(), cx),
+            Self::Heading | Self::Quote | Self::Bullets | Self::Numbered | Self::Checklist => {
+                area.prefix_rows(self, cx);
+            }
         }
         area.finish_edit_selection();
     }
@@ -198,25 +195,6 @@ fn insert_link(area: &mut TextArea, cx: &mut Context<TextArea>) {
     area.selected_range = selection;
 }
 
-/// Adds a prefix at the beginning of every touched logical line, keeping a caret
-/// at its original character and a selection over the same passage.
-fn prefix_lines(area: &mut TextArea, prefix: impl Fn(usize) -> String, cx: &mut Context<TextArea>) {
-    let range = area.selected_range.clone();
-    let start = line_start(area.text(), range.start);
-    let lines = &area.text()[start..range.end];
-    let first_prefix = prefix(1);
-    let selection_start = range.start + first_prefix.len();
-    let mut replacement = first_prefix;
-    for (index, line) in lines.split_inclusive('\n').enumerate() {
-        if index > 0 {
-            replacement.push_str(&prefix(index + 1));
-        }
-        replacement.push_str(line);
-    }
-    let inserted = area.replace(start..range.end, &replacement, cx);
-    area.selected_range = selection_start..inserted.end;
-}
-
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, TestAppContext};
@@ -265,7 +243,8 @@ mod tests {
         });
     }
 
-    /// A list formats each touched line and leaves a line starting exactly at the selection end alone.
+    /// A list formats each touched line and leaves a line starting exactly at the selection end
+    /// alone, apart from the blank line that keeps it out of the list.
     #[gpui::test]
     fn lists_prefix_complete_lines(cx: &mut TestAppContext) {
         let editor = cx.new(|cx| TextArea::new("", cx));
@@ -273,7 +252,7 @@ mod tests {
             area.set_text("αx\nβ\nnext", cx);
             area.selected_range = 2..7;
             MarkdownFormat::Numbered.apply(area, cx);
-            assert_eq!(area.text(), "1. αx\n2. β\nnext");
+            assert_eq!(area.text(), "1. αx\n2. β\n\nnext");
             assert_eq!(&area.text()[area.selected_range.clone()], "x\n2. β\n");
 
             area.set_text("first\n", cx);

@@ -18,6 +18,8 @@
 //!   on a row holding only them leaves one level of quote.
 //! - `break_edit.rs`: `BreakEdit`, the replacement and caret a list or quote line break writes.
 //! - `rich_blocks.rs`: toggles paragraph, list and code block formatting.
+//! - `block_edit.rs`: `BlockEdit`, one block command's replacement, with the blank lines that
+//!   keep an ordinary line from being glued under a quote or list as a lazy continuation.
 //! - `rich_line_runs.rs`: maps the Markdown projection’s styled runs to GPUI text runs.
 //! - `rich_editing.rs`: selection, formatting, clipboard and typing in the rich text mode.
 //! - `rich_inline_selection.rs`: merges and splits selected inline styles.
@@ -28,6 +30,7 @@
 #[cfg(test)]
 mod tests;
 
+mod block_edit;
 mod break_edit;
 mod comment_history;
 mod line_mode;

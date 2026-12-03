@@ -7,6 +7,8 @@
 | `markdown_block` | `MarkdownBlock` enum |
 | `rich_document` | styled draft projection and source offsets for editing |
 | `rich_blocks` | parsed block delimiters and list item spans |
+| `block_containers` | quotes and list items from the parser's events; `lazy_lines`: rows inside them lacking a marker or the indentation they ask for (lazy continuations), in `RichBlocks::lazy_line` |
+| `lazy_line` | `LazyLine`: a lazy continuation row and how far the markers it carries reach |
 | `container_continuation` | quote markers and indentation for subsequent lines in a nested block |
 | `block_format` | editable block prefix kinds |
 | `inline_mark` | original inline delimiters and link destinations |

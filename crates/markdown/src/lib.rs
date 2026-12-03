@@ -6,6 +6,9 @@
 //! - `rich_document.rs`: styled draft text and mappings to the source.
 //! - `rich_blocks.rs`: source ranges of list items, block prefixes and fences.
 //! - `container_continuation.rs`: continues the indentation and quote markers of a block.
+//! - `block_containers.rs`: the quotes and list items of a document, and the lines inside them
+//!   that lack their markers (lazy continuations).
+//! - `lazy_line.rs`: `LazyLine`, a lazy continuation line and the markers it carries.
 //! - `fence_delimiters.rs`: emits matching fences when a code payload changes.
 //! - `markdown_fence.rs`: delimited code and suggestion payloads.
 //! - `block_format.rs`: editable Markdown block prefix kinds.
@@ -27,6 +30,7 @@
 //! - `bare_urls.rs`: finds bare web URLs in text, which GitHub links.
 
 mod bare_urls;
+mod block_containers;
 mod block_format;
 mod column_alignment;
 mod container_continuation;
@@ -37,6 +41,7 @@ mod html_text;
 mod inline_mark;
 mod inline_style;
 mod inline_text;
+mod lazy_line;
 mod link_range;
 mod list_item;
 mod markdown_block;
@@ -57,6 +62,7 @@ pub use heading_level::HeadingLevel;
 pub use inline_mark::InlineMark;
 pub use inline_style::InlineStyle;
 pub use inline_text::InlineText;
+pub use lazy_line::LazyLine;
 pub use link_range::LinkRange;
 pub use list_item::ListItem;
 pub use markdown_block::MarkdownBlock;

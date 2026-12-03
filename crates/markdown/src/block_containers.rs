@@ -1,0 +1,250 @@
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+use pulldown_cmark::{Event, Tag};
+
+use crate::LazyLine;
+
+/// Columns between tab stops, as `CommonMark` counts indentation.
+const TAB_STOP: usize = 4;
+/// Spaces `CommonMark` allows before a quote marker.
+const MAX_QUOTE_INDENT: usize = 3;
+/// Spaces after a list marker that still start the content; more make it indented code,
+/// whose item content then starts one space after the marker.
+const MAX_ITEM_PADDING: usize = 4;
+
+/// What a container block asks of every later line inside it.
+#[derive(Clone, Copy, Debug)]
+enum ContainerKind {
+    /// A `>` marker (after at most three spaces), then an optional space.
+    Quote,
+    /// Indentation up to the column where the item's content starts.
+    Item { content_column: usize },
+}
+
+/// A quote or list item the parser opened, with its source range.
+struct BlockContainer {
+    range: Range<usize>,
+    kind: ContainerKind,
+}
+
+/// The quotes and list items of a document, recorded from the parser's events, so the lines
+/// inside them can be checked for the markers they carry.
+#[derive(Default)]
+pub(crate) struct BlockContainers {
+    /// In the order the parser opened them: outer blocks before the blocks inside them.
+    containers: Vec<BlockContainer>,
+}
+
+impl BlockContainers {
+    /// Records a quote or list item that `event` opens; other events are ignored.
+    pub(crate) fn record(&mut self, event: &Event<'_>, outer: &Range<usize>, source: &str) {
+        let kind = match event {
+            Event::Start(Tag::BlockQuote(_)) => ContainerKind::Quote,
+            Event::Start(Tag::Item) => ContainerKind::Item {
+                content_column: item_content_column(source, outer.start),
+            },
+            _ => return,
+        };
+        self.containers.push(BlockContainer {
+            range: outer.clone(),
+            kind,
+        });
+    }
+
+    /// Every line inside a quote or list item that lacks a marker or the indentation one of
+    /// them asks for: the parser reads such a line as a lazy continuation of the paragraph
+    /// above, since anything else would have closed the block. Blank lines are left out.
+    pub(crate) fn lazy_lines(&self, source: &str) -> Vec<LazyLine> {
+        // Each row start strictly inside a container: its first row opens it and is not checked.
+        let mut rows = BTreeSet::new();
+        for container in &self.containers {
+            let inside = &source[container.range.clone()];
+            rows.extend(
+                inside
+                    .match_indices('\n')
+                    .map(|(offset, _)| container.range.start + offset + 1)
+                    .filter(|row| *row < container.range.end),
+            );
+        }
+
+        // Check each row against the containers around it, outermost first.
+        rows.into_iter()
+            .filter_map(|row| {
+                let line_end = source[row..]
+                    .find('\n')
+                    .map_or(source.len(), |end| row + end);
+                let around = self
+                    .containers
+                    .iter()
+                    .filter(|container| container.range.start < row && row < container.range.end)
+                    .map(|container| container.kind);
+                let markers = carried_markers(&source[row..line_end], around)?;
+                Some(LazyLine {
+                    row,
+                    markers_end: row + markers,
+                })
+            })
+            .collect()
+    }
+}
+
+/// How far a line's container markers reach when it lacks one the `containers` (outermost
+/// first) ask for: the byte length of the markers it does carry. `None` when it carries all
+/// of them, or when nothing follows the markers it carries (a blank line).
+fn carried_markers(line: &str, containers: impl Iterator<Item = ContainerKind>) -> Option<usize> {
+    let mut cursor = LineCursor::default();
+    for kind in containers {
+        let before = cursor;
+        let carried = match kind {
+            ContainerKind::Quote => cursor.take_quote_marker(line),
+            ContainerKind::Item { content_column } => cursor.take_indent_to(line, content_column),
+        };
+        if !carried {
+            return (!line[before.byte..].trim().is_empty()).then_some(before.byte);
+        }
+    }
+    None
+}
+
+/// A position in a line, as a byte offset and the column it stands at (tabs expanded).
+#[derive(Clone, Copy, Default)]
+struct LineCursor {
+    byte: usize,
+    column: usize,
+}
+
+impl LineCursor {
+    /// Steps over one space or tab, if the line has one here.
+    fn take_space(&mut self, line: &str) -> bool {
+        match line.as_bytes().get(self.byte) {
+            Some(b' ') => self.column += 1,
+            Some(b'\t') => self.column = (self.column / TAB_STOP + 1) * TAB_STOP,
+            _ => return false,
+        }
+        self.byte += 1;
+        true
+    }
+
+    /// Steps over a quote marker (at most three spaces, `>`, an optional space); stays put
+    /// when the line has none here.
+    fn take_quote_marker(&mut self, line: &str) -> bool {
+        let start = *self;
+        while self.column - start.column < MAX_QUOTE_INDENT
+            && line.as_bytes().get(self.byte) == Some(&b' ')
+        {
+            self.take_space(line);
+        }
+        if line.as_bytes().get(self.byte) != Some(&b'>') {
+            *self = start;
+            return false;
+        }
+        self.byte += 1;
+        self.column += 1;
+        self.take_space(line);
+        true
+    }
+
+    /// Steps over indentation up to `column`; stays put when the line is indented less.
+    fn take_indent_to(&mut self, line: &str, column: usize) -> bool {
+        let start = *self;
+        while self.column < column {
+            if !self.take_space(line) {
+                *self = start;
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// The column where a list item's content starts, counted from the start of its row: the
+/// marker, then one to four spaces (one when more, or none, follow).
+fn item_content_column(source: &str, marker_start: usize) -> usize {
+    let row = source[..marker_start]
+        .rfind('\n')
+        .map_or(0, |newline| newline + 1);
+    let raw = &source[marker_start..];
+    let digits = raw.bytes().take_while(u8::is_ascii_digit).count();
+    let marker = match digits {
+        0 => 1,
+        _ => digits + 1,
+    };
+    let padding = raw[marker..]
+        .bytes()
+        .take_while(|byte| *byte == b' ')
+        .count();
+    let padding = match padding {
+        1..=MAX_ITEM_PADDING => padding,
+        _ => 1,
+    };
+    column_after(&source[row..marker_start]) + marker + padding
+}
+
+/// The column a line's text reaches after `prefix`, tabs expanded to their stops.
+fn column_after(prefix: &str) -> usize {
+    prefix.chars().fold(0, |column, character| match character {
+        '\t' => (column / TAB_STOP + 1) * TAB_STOP,
+        _ => column + 1,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use pulldown_cmark::{Options, Parser};
+
+    use super::*;
+
+    /// The lazy lines of `source` as (line text, the markers it carries).
+    fn lazy(source: &str) -> Vec<(&str, &str)> {
+        let mut containers = BlockContainers::default();
+        for (event, range) in Parser::new_ext(source, Options::ENABLE_TASKLISTS).into_offset_iter()
+        {
+            containers.record(&event, &range, source);
+        }
+        containers
+            .lazy_lines(source)
+            .into_iter()
+            .map(|line| {
+                let end = source[line.row..]
+                    .find('\n')
+                    .map_or(source.len(), |end| line.row + end);
+                (&source[line.row..end], &source[line.row..line.markers_end])
+            })
+            .collect()
+    }
+
+    /// Lines without a quote's marker or an item's indentation are lazy, with the markers
+    /// they do carry.
+    #[test]
+    fn lines_missing_markers_are_lazy() {
+        assert_eq!(lazy("> a\nb"), [("b", "")]);
+        assert_eq!(lazy("> > a\n> b"), [("> b", "> ")]);
+        assert_eq!(lazy("- a\nb"), [("b", "")]);
+        assert_eq!(lazy("> - a\n> b"), [("> b", "> ")]);
+        assert_eq!(lazy("- a\n  - b\n  c"), [("  c", "  ")]);
+        assert_eq!(lazy("- [ ] a\nb"), [("b", "")]);
+        assert_eq!(lazy("10. a\n    b\n   c"), [("   c", "")]);
+        assert_eq!(lazy("> a\nb\nc"), [("b", ""), ("c", "")]);
+    }
+
+    /// Explicit continuations, blank lines and text after a block are not lazy.
+    #[test]
+    fn written_out_lines_are_not_lazy() {
+        for source in [
+            "> a\n> b",
+            "> a\n>\n> b",
+            "- a\n  b",
+            "- a\n\n  b",
+            "- a\n\nb",
+            "> a\n\nb",
+            "> - a\n>   b",
+            "- > a\n  > b",
+            "1. a\n2. b",
+            "> ```\n> code\n> ```\nafter",
+            "a\nb",
+        ] {
+            assert_eq!(lazy(source), [], "{source:?}");
+        }
+    }
+}

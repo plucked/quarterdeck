@@ -100,6 +100,7 @@ impl RichDocument {
             }
         }
 
+        blocks.finish(source);
         let mut result = Self {
             marks,
             blocks,
