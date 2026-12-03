@@ -13,6 +13,7 @@ use qd_github::{PullRequest, PullRequestStack, RepoRef};
 
 use super::collapsed_groups::CollapsedGroups;
 use super::fetch_queue_lists::read_cached_lists;
+use super::flat_repository_names::FlatRepositoryNames;
 use super::hidden_branches::without_hidden_branches;
 use super::layer_opening::OpeningLayer;
 use super::open_target::OpenTarget;
@@ -29,6 +30,8 @@ use super::refresh_status::RefreshStatus;
 use super::refreshed_version::RefreshedVersion;
 use super::resolved_target::ResolvedTarget;
 use super::restore_phase::RestorePhase;
+use super::row_placement::RowPlacement;
+use super::row_repository_label::RowRepositoryLabel;
 use super::selection_origin::SelectionOrigin;
 use super::shown_pull_requests::ShownPullRequests;
 use super::stack_key::StackKey;
@@ -121,6 +124,9 @@ pub struct ReviewQueue {
     sidebar_visibility: PanelVisibility,
     /// The sidebar rows of the shown tab.
     rows: Vec<QueueRow>,
+    /// The repository names the flat rows among `rows` hold under more
+    /// than one owner, worked out with them.
+    flat_repository_names: FlatRepositoryNames,
     /// The search field above the rows.
     search_input: Entity<TextArea>,
     /// What the field asks for, and what it finds: the tabs show only that.
@@ -261,6 +267,7 @@ impl ReviewQueue {
             tab: saved.view_state.tab,
             sidebar_visibility: saved.view_state.sidebar,
             rows: Vec::new(),
+            flat_repository_names: FlatRepositoryNames::default(),
             search_input,
             search: QueueSearch::default(),
             opening: None,
@@ -518,6 +525,38 @@ impl ReviewQueue {
         &self.rows
     }
 
+    /// The pull request a standalone or opened row shows; `None` for other
+    /// rows and for an index the lists no longer hold.
+    pub(super) fn pull_request_of_row(&self, row: &QueueRow) -> Option<&PullRequest> {
+        match row {
+            QueueRow::PullRequest(index) => self.shown_list().get(*index),
+            QueueRow::Opened(index) => self.lists.opened.get(*index),
+            QueueRow::RepoHeader(_)
+            | QueueRow::StackHeader(_)
+            | QueueRow::Layer { .. }
+            | QueueRow::OthersFilter(_)
+            | QueueRow::NothingShown(_)
+            | QueueRow::TabTarget(_)
+            | QueueRow::OpenTarget(_)
+            | QueueRow::OpenedHeader { .. }
+            | QueueRow::NoMatches
+            | QueueRow::PinnedHint => None,
+        }
+    }
+
+    /// What `row`, showing `pull_request`, shows of its repository before
+    /// its number (`FlatRepositoryNames::label`, for the row's placement).
+    pub(super) fn repository_label_of(
+        &self,
+        row: &QueueRow,
+        pull_request: &PullRequest,
+    ) -> RowRepositoryLabel {
+        RowPlacement::of(self.tab, row).map_or(RowRepositoryLabel::Hidden, |placement| {
+            self.flat_repository_names
+                .label(placement, &pull_request.repo)
+        })
+    }
+
     pub(super) fn selected_pull_request(&self) -> Option<&PullRequest> {
         self.selected.as_ref()
     }
@@ -608,6 +647,13 @@ impl ReviewQueue {
         if !is_searching && self.tab == QueueTab::Pinned && self.lists.pinned.is_empty() {
             rows.push(QueueRow::PinnedHint);
         }
+        // The repository names the flat rows share between owners, for their labels.
+        self.flat_repository_names = FlatRepositoryNames::of(
+            rows.iter()
+                .filter(|row| RowPlacement::of(self.tab, row) == Some(RowPlacement::Flat))
+                .filter_map(|row| self.pull_request_of_row(row))
+                .map(|pull_request| &pull_request.repo),
+        );
         self.rows = rows;
         self.queue_list.reset(self.rows.len());
         self.queue_list.scroll_to(ListOffset {

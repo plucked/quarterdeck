@@ -12,6 +12,7 @@
 //! - `view_option.rs`: `view_option`, an option's select handler passing its value to the view.
 //! - `fold_chevron.rs`: `FoldChevron`, the button folding a group.
 //! - `file_path_label/`: `FilePathLabel`, a file path on one line that keeps the file name when cropped.
+//! - `start_cropped_text.rs`: `StartCroppedText`, one line of text that keeps its end when cropped (`…dgets`).
 //! - `icon_button.rs`: `IconButton` + `IconButtonTone`, a small square button holding one icon, with a tooltip.
 //! - `hover_expand.rs`: `HoverExpand`, inline text that reveals its full width when hovered.
 //! - `resize_handle.rs`: `ResizeHandle`, a divider dragged to resize the panel beside it.
@@ -36,6 +37,7 @@ mod repo_monogram;
 mod resize_handle;
 mod section_label;
 mod segmented_control;
+mod start_cropped_text;
 mod text_tooltip;
 mod value_motion;
 mod view_option;
@@ -56,5 +58,6 @@ pub use repo_monogram::RepoMonogram;
 pub use resize_handle::{ResizeEdge, ResizeHandle};
 pub use section_label::SectionLabel;
 pub use segmented_control::SegmentedControl;
+pub use start_cropped_text::StartCroppedText;
 pub use text_tooltip::TextTooltip;
 pub use view_option::view_option;

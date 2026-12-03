@@ -5,9 +5,10 @@ use qd_github::{PullRequest, PullRequestBranches, PullRequestState};
 use super::ReviewQueue;
 use super::pin_button::{PinMark, render_pin_button};
 use super::review_verdict_badge::ReviewVerdictBadge;
+use super::row_repository_label::RowRepositoryLabel;
 use super::sidebar_rendering::{render_meta, row_frame};
 use crate::avatar_images::Avatar;
-use crate::controls::{Pill, TextTooltip};
+use crate::controls::{Pill, StartCroppedText, TextTooltip};
 use crate::display_text::relative_age;
 use crate::theme;
 
@@ -37,6 +38,8 @@ pub(super) enum RowSource {
 /// What a pull request row marks besides its pull request.
 #[derive(Clone, Copy)]
 pub(super) struct RowMarks {
+    /// What it shows of its repository before its number.
+    pub repository: RowRepositoryLabel,
     pub is_selected: bool,
     /// It has a stored brief (a star says so).
     pub has_brief: bool,
@@ -93,9 +96,10 @@ impl RowState {
     }
 }
 
-/// One standalone or opened pull request: a state ring (open, draft,
-/// closed or merged), its title on up to two lines, then `#number · author
-/// · age`, the viewer's review verdict, a Draft / Closed / Merged pill, and
+/// One standalone, opened or pinned pull request: a state ring (open,
+/// draft, closed or merged), its title on up to two lines, then `#number ·
+/// author · age` (`name#number` or `owner/name#number` in a flat list, as
+/// `RowMarks::repository` says), the viewer's review verdict, a Draft / Closed / Merged pill, and
 /// a mark when it has a stored brief, then `base ← head` once its branches
 /// are known; clicking selects it. It ends in its pin button (shown on
 /// hover, always when pinned); an opened one also in a × that takes it out
@@ -153,11 +157,7 @@ pub(super) fn render_pull_request_row(
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .child(
-                            div()
-                                .flex_none()
-                                .child(render_meta(format!("#{} ·", pull_request.number))),
-                        )
+                        .child(render_reference(pull_request, marks.repository))
                         .child(Avatar::new(
                             pull_request.author.avatar_url.clone(),
                             px(ROW_AVATAR_SIZE),
@@ -183,6 +183,37 @@ pub(super) fn render_pull_request_row(
             RowSource::Opened(id) => Some(render_remove_button(id, cx)),
         })
         .into_any_element()
+}
+
+/// A row's reference before the author: `#12 ·`, or in a flat list
+/// `widgets#12 ·` / `octo/widgets#12 ·`, in the metadata's muted style. The
+/// number never shrinks; a repository too long for the row gives way from
+/// its start (`…dgets#12`). Its debug selector names the pull request and
+/// what the row reads (`queue-reference-12 widgets#12`).
+fn render_reference(pull_request: &PullRequest, label: RowRepositoryLabel) -> impl IntoElement {
+    let repository = label.text(&pull_request.repo);
+    let number = pull_request.number;
+    let reads = format!("{}#{number}", repository.as_deref().unwrap_or_default());
+    let id = pull_request.id;
+    div()
+        .debug_selector(move || format!("queue-reference-{id} {reads}"))
+        .min_w_0()
+        .flex()
+        .items_center()
+        .when(repository.is_none(), Styled::flex_none)
+        .children(repository.map(|repository| {
+            div()
+                .min_w_0()
+                .text_xs()
+                .text_color(theme::subtle())
+                .child(StartCroppedText::new(repository))
+        }))
+        .child(
+            div()
+                .debug_selector(move || format!("queue-number-{id}"))
+                .flex_none()
+                .child(render_meta(format!("#{number} ·"))),
+        )
 }
 
 /// The × of an opened row: takes it out of the Opened group, without

@@ -216,7 +216,7 @@ impl ReviewQueue {
                     self.tab(),
                     pull_request,
                     RowSource::Shown(*list_index),
-                    self.row_marks(pull_request, selected_id),
+                    self.row_marks(row, pull_request, selected_id),
                     now,
                     cx,
                 )
@@ -243,7 +243,7 @@ impl ReviewQueue {
                     self.tab(),
                     pull_request,
                     RowSource::Opened(pull_request.id),
-                    self.row_marks(pull_request, selected_id),
+                    self.row_marks(row, pull_request, selected_id),
                     now,
                     cx,
                 )
@@ -328,9 +328,16 @@ impl ReviewQueue {
         Some(row_element)
     }
 
-    /// What `pull_request`'s row marks: the selection, a stored brief, its pin.
-    fn row_marks(&self, pull_request: &PullRequest, selected_id: Option<u64>) -> RowMarks {
+    /// What `row`, showing `pull_request`, marks: the selection, a stored
+    /// brief, its pin, its repository before the number.
+    fn row_marks(
+        &self,
+        row: &QueueRow,
+        pull_request: &PullRequest,
+        selected_id: Option<u64>,
+    ) -> RowMarks {
         RowMarks {
+            repository: self.repository_label_of(row, pull_request),
             is_selected: selected_id == Some(pull_request.id),
             has_brief: self.has_brief(&pull_request.repo, pull_request.number),
             pin: PinMark::of(self.lists().find_pinned(pull_request.id)),

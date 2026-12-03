@@ -17,7 +17,7 @@
 //! - `layer_opening.rs`: opening a stack layer the detail asks for, fetched when it is in no list.
 //! - `queue_actions.rs`: the queue's action handlers (tabs, files, layers, panels).
 //! - `sidebar_rendering.rs`: renders the queue list, its tabs, its status line and repository headers.
-//! - `pull_request_row_rendering.rs`: renders a standalone pull request's sidebar row.
+//! - `pull_request_row_rendering.rs`: renders a standalone, opened or pinned pull request's sidebar row (`name#12` in the flat lists).
 //! - `stack_row_rendering.rs`: renders a stack's header and its layer rows in the sidebar.
 //! - `review_verdict_badge.rs`: `ReviewVerdictBadge`, the viewer's latest review verdict as a small round mark on a row.
 //! - `top_bar_rendering.rs`: the bar across the window's top (panel toggles, refresh and the app's name) and its height, `TOP_BAR_HEIGHT`, which places the traffic lights.
@@ -45,6 +45,9 @@
 //! - `open_filter_chips.rs`: `OpenFilterChips`, the open Others filter's chip rows, counted ahead of drawing.
 //! - `chip_marks.rs`: `ChipMarks`, what an Others chip shows before its name (an avatar, a label color).
 //! - `queue_row.rs`: `QueueRow`, a sidebar row (repository header, pull request, stack header, stack layer, "Open …", Opened group, no matches), and grouping.
+//! - `row_placement.rs`: `RowPlacement`, whether a pull request row sits under its repository's header or in a flat list (Opened group, Pinned tab).
+//! - `row_repository_label.rs`: `RowRepositoryLabel`, what a pull request row shows of its repository before its number (nothing, the name, owner and name).
+//! - `flat_repository_names.rs`: `FlatRepositoryNames`, the names the shown flat rows hold under two owners, and the one decision of a row's `RowRepositoryLabel`.
 //! - `repo_group.rs`: `RepoGroup`, what a repository's header shows.
 //! - `stack_group.rs`: `StackGroup`, what a stack's header shows.
 //! - `others_group.rs`: `OthersGroup`, an Others repository's count before its filter, and the filter's state.
@@ -92,6 +95,7 @@ mod fetch_queue_lists;
 mod finished_copies;
 mod finished_state;
 mod first_result;
+mod flat_repository_names;
 mod focus_mode_toggle;
 mod github_access;
 mod hidden_branches;
@@ -143,6 +147,8 @@ mod resolved_target;
 mod restore_phase;
 mod review_queue;
 mod review_verdict_badge;
+mod row_placement;
+mod row_repository_label;
 mod saved_selection_lookup;
 mod search_matches;
 mod search_rendering;

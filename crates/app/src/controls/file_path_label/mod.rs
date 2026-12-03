@@ -19,3 +19,4 @@ mod rename_prefix;
 mod segment_fit;
 
 pub use file_path_label::FilePathLabel;
+pub(super) use one_line_text::one_line_text;
