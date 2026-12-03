@@ -1,7 +1,7 @@
 use qd_cache::PinnedPullRequest;
 use qd_github::PullRequest;
 
-use super::listed_copy::listed_copy;
+use super::listed_copy::{copy_after_read, listed_copy};
 use super::pin_placeholder::pin_placeholder;
 use super::pin_toggle::PinToggle;
 use super::queue_lists::QueueLists;
@@ -70,19 +70,18 @@ impl QueueLists {
     /// it, into its pin: not when a regular list holds it (the list's copy
     /// is the one shown) or it is no longer pinned, and never undoing a
     /// merge or, unless the read is newer, a close known here
-    /// ([`listed_copy`]: a read asked before a finish here can answer
+    /// ([`copy_after_read`]: a read asked before a finish here can answer
     /// after it). Whether the pin changed.
     pub fn take_pinned_read(&mut self, read: &PullRequest) -> bool {
         if self.find_by_id(read.id).is_some() {
             return false;
         }
-        let Some(pinned) = self.find_pinned(read.id) else {
+        let Some(copy) = self
+            .find_pinned(read.id)
+            .and_then(|pinned| copy_after_read(pinned, read))
+        else {
             return false;
         };
-        let copy = listed_copy(pinned, read);
-        if &copy == pinned {
-            return false;
-        }
         self.update_pinned(copy)
     }
 

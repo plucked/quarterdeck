@@ -6,7 +6,6 @@ use qd_github::{PullRequest, RepoRef};
 
 use super::ReviewQueue;
 use super::after_unpin::AfterUnpin;
-use super::listed_copy::listed_copy;
 use super::pin_storage::PinStorage;
 use super::pin_toggle::PinToggle;
 use super::read_pinned::{PinnedReading, read_pinned};
@@ -244,15 +243,7 @@ impl ReviewQueue {
             }
             is_changed = true;
             // The selection shows it too when it is that one, by the same rule.
-            let selected_copy = self
-                .selected
-                .as_ref()
-                .filter(|selected| selected.id == read.id)
-                .map(|selected| listed_copy(selected, &read));
-            if let Some(copy) = selected_copy {
-                let origin = self.selection_origin;
-                self.set_selected(Some(copy), origin, None, cx);
-            }
+            self.take_read_into_selection(&read, cx);
         }
         if is_changed {
             self.show_changed_pins(cx);

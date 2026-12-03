@@ -11,7 +11,7 @@
 //! - `review_queue.rs`: `ReviewQueue`, its state, the tabs and rows, and `Render`.
 //! - `queue_refresh.rs`: the refresh: fetching, showing the lists, scheduling the next one.
 //! - `fetch_queue_lists.rs`: the blocking reads behind a refresh: the cached lists, the viewer's own, others', their details.
-//! - `queue_selection.rs`: selecting a pull request, restoring the saved selection, recording the view state.
+//! - `queue_selection.rs`: selecting a pull request, taking a direct read into the selection, restoring the saved selection, recording the view state.
 //! - `queue_trees.rs`: joins native memberships and repository-qualified branches, orders rows and resolves the selected path.
 //! - `queue_stacks.rs`: the listed stacks' layers (cached, checked with GitHub), opening a stack's combined review.
 //! - `layer_opening.rs`: opening a stack layer the detail asks for, fetched when it is in no list.
@@ -66,7 +66,7 @@
 //! - `open_target.rs`: `OpenTarget`, a pull request an "Open …" row fetches, and which rows a reference offers.
 //! - `queue_search_actions.rs`: the search field's events and cmd-k.
 //! - `first_result.rs`: `FirstResult`, what Return in the search field opens.
-//! - `listed_copy.rs`: `listed_copy`, a list's copy of a known pull request that never undoes a merge or close known here; `keep_known_states`, the same for whole fetched lists.
+//! - `listed_copy.rs`: `listed_copy`, a list's copy of a known pull request that never undoes a merge or close known here; `copy_after_read`, the same rule for a direct read (the pins', the Opened group's, the selection's); `keep_known_states`, the same for whole fetched lists.
 //! - `finished_state.rs`: `QueueLists::mark_finished`, a merge or close done here recorded on every copy of the pull request.
 //! - `finished_copies.rs`: `FinishedCopies`, which of the opened and pinned lists a recorded finish changed.
 //! - `opened_pull_requests.rs`: the rules of the Opened list (newest first, each once, at most 20, none a tab shows).

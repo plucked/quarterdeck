@@ -3,6 +3,7 @@ use qd_cache::{DetailScrollPosition, QueueTab, ReviewQueueViewState};
 use qd_github::PullRequest;
 
 use super::ReviewQueue;
+use super::listed_copy::copy_after_read;
 use super::queue_row::QueueRow;
 use super::restore_candidate::RestoreCandidate;
 use super::restore_phase::RestorePhase;
@@ -134,6 +135,22 @@ impl ReviewQueue {
             detail.show_queue_selection(pull_request, restore, path, cx);
         });
         cx.notify();
+    }
+
+    /// Takes `read`, a direct read of the selected pull request, into the
+    /// selection by [`copy_after_read`] (never undoing a merge or, unless
+    /// newer, a close known here), its origin kept; nothing when another
+    /// pull request is selected or the read changes nothing.
+    pub(super) fn take_read_into_selection(&mut self, read: &PullRequest, cx: &mut Context<Self>) {
+        let copy = self
+            .selected
+            .as_ref()
+            .filter(|selected| selected.id == read.id)
+            .and_then(|selected| copy_after_read(selected, read));
+        if let Some(copy) = copy {
+            let origin = self.selection_origin;
+            self.set_selected(Some(copy), origin, None, cx);
+        }
     }
 
     /// Matches the selection saved before the relaunch: in the lists, among
