@@ -1,7 +1,10 @@
 //! The queue in a test window, offline, over an isolated cache, and what
 //! the scenarios read back from it.
 
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use std::collections::HashMap;
+use std::time::Duration;
+
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use qd_cache::{PinnedPullRequest, PullRequestListKey, QueueTab, ReviewQueueViewState};
 use qd_github::{PullRequest, PullRequestBranches, PullRequestState, RepoRef, User};
 
@@ -11,7 +14,9 @@ use crate::app_settings::AppSettings;
 use crate::app_update::AppUpdater;
 use crate::avatar_images::AvatarImages;
 use crate::review_queue::ReviewQueue;
+use crate::review_queue::fetch_queue_lists::{DetailsByNumber, FetchedOthers, OwnLists};
 use crate::review_queue::queue_row::QueueRow;
+use crate::review_queue::refresh_throttle::RefreshThrottle;
 use crate::review_queue::selection_origin::SelectionOrigin;
 use crate::shared_cache::SharedCache;
 use crate::ui_state::UiStateRecorder;
@@ -259,4 +264,83 @@ pub(super) fn shown_numbers(
             .map(|pull_request| pull_request.number)
             .collect()
     })
+}
+
+/// Gizmos#9 "Third gadget": in no list, pinned in most scenarios.
+pub(super) fn third_gadget() -> PullRequest {
+    pull_request("gizmos", 9, "Third gadget", "feature-f")
+}
+
+/// The ids of the pinned pull requests in memory, in pin order.
+pub(super) fn pinned_ids(queue: &Entity<ReviewQueue>, visual: &mut VisualTestContext) -> Vec<u64> {
+    queue.read_with(visual, |queue, _| {
+        queue
+            .lists()
+            .pinned
+            .iter()
+            .map(|pinned| pinned.id)
+            .collect()
+    })
+}
+
+/// The ids of the cached pinned list (the rows kept from expiring).
+pub(super) fn cached_pinned(cache: &SharedCache) -> Vec<u64> {
+    cache
+        .lock()
+        .list(PullRequestListKey::PINNED)
+        .unwrap()
+        .iter()
+        .map(|pinned| pinned.id)
+        .collect()
+}
+
+/// The pins as saved in the UI state, once the batched write ran.
+pub(super) fn saved_pins(visual: &mut VisualTestContext) -> Vec<u64> {
+    visual.executor().advance_clock(Duration::from_secs(1));
+    visual.run_until_parked();
+    visual.update(|_, app| {
+        app.global::<UiStateRecorder>()
+            .saved_pinned_pull_requests()
+            .iter()
+            .map(|pin| pin.id)
+            .collect()
+    })
+}
+
+/// Clicks the element with debug selector `selector`.
+pub(super) fn click(visual: &mut VisualTestContext, selector: &'static str) {
+    let bounds = visual.debug_bounds(selector).unwrap();
+    visual.simulate_click(bounds.center(), Modifiers::none());
+    visual.run_until_parked();
+}
+
+/// A refresh as its two stages hand the queue their results: Mine as
+/// `authored`, To review empty, no others.
+pub(super) fn refresh_with(
+    queue: &Entity<ReviewQueue>,
+    authored: Vec<PullRequest>,
+    visual: &mut VisualTestContext,
+) {
+    queue.update(visual, |queue, cx| {
+        queue.show_own_lists(
+            OwnLists {
+                authored,
+                review_requested: Vec::new(),
+                reviewed: Vec::new(),
+                details: DetailsByNumber::default(),
+                details_error: None,
+            },
+            cx,
+        );
+        queue.show_others(
+            FetchedOthers {
+                pull_requests: Vec::new(),
+                synced_until: HashMap::new(),
+                error: None,
+                throttle: RefreshThrottle::NotThrottled,
+            },
+            cx,
+        );
+    });
+    visual.run_until_parked();
 }

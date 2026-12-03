@@ -1,7 +1,4 @@
-use std::collections::HashMap;
-use std::time::Duration;
-
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::TestAppContext;
 use qd_cache::{
     DetailScrollPosition, PanelVisibility, PinnedPullRequest, PullRequestListKey, QueueTab,
     ReviewQueueViewState,
@@ -9,97 +6,15 @@ use qd_cache::{
 use qd_github::{PullRequest, PullRequestState};
 
 use super::queue_window::{
-    QueueSetup, mine, opened_before, opened_ids, pull_request, queue_window_from, selection,
-    shown_numbers, tab_counts,
+    QueueSetup, cached_pinned, click, mine, opened_before, opened_ids, pinned_ids, pull_request,
+    queue_window_from, refresh_with, saved_pins, selection, shown_numbers, tab_counts,
+    third_gadget,
 };
-use crate::review_queue::ReviewQueue;
-use crate::review_queue::fetch_queue_lists::{DetailsByNumber, FetchedOthers, OwnLists};
 use crate::review_queue::pin_toggle::MAX_PINNED;
 use crate::review_queue::queue_row::QueueRow;
 use crate::review_queue::read_pinned::PinnedReading;
 use crate::review_queue::refresh_throttle::RefreshThrottle;
 use crate::review_queue::selection_origin::SelectionOrigin;
-use crate::shared_cache::SharedCache;
-use crate::ui_state::UiStateRecorder;
-
-/// Gizmos#9 "Third gadget": in no list, pinned in most scenarios.
-fn third_gadget() -> PullRequest {
-    pull_request("gizmos", 9, "Third gadget", "feature-f")
-}
-
-/// The ids of the pinned pull requests in memory, in pin order.
-fn pinned_ids(queue: &Entity<ReviewQueue>, visual: &mut VisualTestContext) -> Vec<u64> {
-    queue.read_with(visual, |queue, _| {
-        queue
-            .lists()
-            .pinned
-            .iter()
-            .map(|pinned| pinned.id)
-            .collect()
-    })
-}
-
-/// The ids of the cached pinned list (the rows kept from expiring).
-fn cached_pinned(cache: &SharedCache) -> Vec<u64> {
-    cache
-        .lock()
-        .list(PullRequestListKey::PINNED)
-        .unwrap()
-        .iter()
-        .map(|pinned| pinned.id)
-        .collect()
-}
-
-/// The pins as saved in the UI state, once the batched write ran.
-fn saved_pins(visual: &mut VisualTestContext) -> Vec<u64> {
-    visual.executor().advance_clock(Duration::from_secs(1));
-    visual.run_until_parked();
-    visual.update(|_, app| {
-        app.global::<UiStateRecorder>()
-            .saved_pinned_pull_requests()
-            .iter()
-            .map(|pin| pin.id)
-            .collect()
-    })
-}
-
-/// Clicks the element with debug selector `selector`.
-fn click(visual: &mut VisualTestContext, selector: &'static str) {
-    let bounds = visual.debug_bounds(selector).unwrap();
-    visual.simulate_click(bounds.center(), Modifiers::none());
-    visual.run_until_parked();
-}
-
-/// A refresh as its two stages hand the queue their results: Mine as
-/// `authored`, To review empty, no others.
-fn refresh_with(
-    queue: &Entity<ReviewQueue>,
-    authored: Vec<PullRequest>,
-    visual: &mut VisualTestContext,
-) {
-    queue.update(visual, |queue, cx| {
-        queue.show_own_lists(
-            OwnLists {
-                authored,
-                review_requested: Vec::new(),
-                reviewed: Vec::new(),
-                details: DetailsByNumber::default(),
-                details_error: None,
-            },
-            cx,
-        );
-        queue.show_others(
-            FetchedOthers {
-                pull_requests: Vec::new(),
-                synced_until: HashMap::new(),
-                error: None,
-                throttle: RefreshThrottle::NotThrottled,
-            },
-            cx,
-        );
-    });
-    visual.run_until_parked();
-}
 
 /// A row's pin pins its pull request without selecting the row; `p` pins
 /// the selected one; cmd-4 shows the Pinned tab, in pin order, with its
