@@ -175,26 +175,24 @@ impl ReviewQueue {
     /// Ends a refresh: says why it failed (`failure`), holds the next one
     /// back while GitHub refuses requests (`throttle`, or the failure's:
     /// until a used-up budget refills, as long as GitHub asked, or a minute
-    /// when it did not say), asks what `RefreshFollowUp` says (and, when it
-    /// asks anything, re-reads an opened selection not read this session),
-    /// reads again the pins no list holds (`PinnedReread`), then runs a
-    /// refresh asked for meanwhile or arms the timed one.
+    /// when it did not say), reads again the pins no list holds
+    /// (`PinnedReread`), settles the saved selection and the startup pick
+    /// (a saved pin not read yet waits for that read), asks what
+    /// `RefreshFollowUp` says (and, when it asks anything, re-reads an
+    /// opened selection not read this session), then runs a refresh asked
+    /// for meanwhile or arms the timed one.
     fn finish_refresh(
         &mut self,
         failure: Option<&anyhow::Error>,
         throttle: RefreshThrottle,
         cx: &mut Context<Self>,
     ) {
-        // The outcome, and the selection it settles.
+        // The outcome.
         let outcome = if let Some(error) = failure {
             self.refresh_status = RefreshStatus::Failed(format!("{error:#}").into());
-            self.restore_selection(RestorePhase::Unavailable, cx);
-            self.select_startup_default(RestorePhase::Unavailable, cx);
             RefreshOutcome::Failed
         } else {
             self.refresh_status = RefreshStatus::Idle;
-            self.restore_selection(RestorePhase::Refreshed, cx);
-            self.select_startup_default(RestorePhase::Refreshed, cx);
             RefreshOutcome::Succeeded
         };
 
@@ -209,6 +207,20 @@ impl ReviewQueue {
 
         // What to ask next: never while GitHub asks to wait, which would only fail.
         let access = GitHubAccess::at(&self.services.github, &self.refresh_schedule, now);
+
+        // The pins no fetched list holds are read again (merged ones never),
+        // before the saved selection is looked for: a pin not read yet waits for it.
+        let pins_to_read = PinnedReread::targets(access, outcome, &self.fetched);
+        self.reread_pins(pins_to_read, cx);
+
+        // The selection the outcome settles.
+        let phase = match outcome {
+            RefreshOutcome::Failed => RestorePhase::Unavailable,
+            RefreshOutcome::Succeeded => RestorePhase::Refreshed,
+        };
+        self.restore_selection(phase, cx);
+        self.select_startup_default(phase, cx);
+
         let follow_up = RefreshFollowUp::decide(
             access,
             outcome,
@@ -232,10 +244,6 @@ impl ReviewQueue {
                 self.reread_selected_opened(cx);
             }
         }
-
-        // The pins no fetched list holds are read again (merged ones never).
-        let pins_to_read = PinnedReread::targets(access, outcome, &self.fetched);
-        self.reread_pins(pins_to_read, cx);
 
         // A refresh asked for meanwhile runs now, unless GitHub refuses requests: then the timer runs it.
         let runs_requested =

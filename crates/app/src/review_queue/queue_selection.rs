@@ -4,6 +4,7 @@ use qd_github::PullRequest;
 
 use super::ReviewQueue;
 use super::queue_row::QueueRow;
+use super::restore_candidate::RestoreCandidate;
 use super::restore_phase::RestorePhase;
 use super::saved_selection_lookup::SavedSelectionLookup;
 use super::selection_origin::SelectionOrigin;
@@ -138,34 +139,51 @@ impl ReviewQueue {
     /// Matches the selection saved before the relaunch: in the lists, among
     /// the opened ones, the pinned ones, or at launch also among cached pull requests in no
     /// list (a stack layer opened from the map). Selects it with its scroll position, keeps
-    /// waiting for the refreshed lists, or drops it.
+    /// waiting for the refreshed lists (or, for a pin not read yet, for the
+    /// read of the pins asking for it), or drops it.
     pub(super) fn restore_selection(&mut self, phase: RestorePhase, cx: &mut Context<Self>) {
         let Some(pending) = &self.pending_restore else {
             return;
         };
-        let (found, origin) =
-            match SavedSelectionLookup::find(&self.lists, pending.pull_request_id, phase) {
-                SavedSelectionLookup::Listed(listed) => {
-                    (Some(listed.clone()), SelectionOrigin::Listed)
-                }
-                SavedSelectionLookup::Opened(opened) => {
-                    (Some(opened.clone()), SelectionOrigin::Opened)
-                }
-                SavedSelectionLookup::Pinned(pinned) => {
-                    (Some(pinned.clone()), SelectionOrigin::Pinned)
-                }
-                SavedSelectionLookup::CachedAlone => (
-                    self.services
-                        .cache
-                        .lock()
-                        .pull_request(pending.pull_request_id)
-                        .ok()
-                        .flatten(),
-                    SelectionOrigin::StackLayer,
-                ),
-                SavedSelectionLookup::Missing => (None, SelectionOrigin::Listed),
-            };
-        match SelectionRestore::decide(found.as_ref(), phase) {
+        let lookup = SavedSelectionLookup::find(
+            &self.lists,
+            pending.pull_request_id,
+            phase,
+            &self.pins_being_read,
+        );
+        // Only one in no list at launch is read from the cache (a stack layer opened from the map).
+        let cached_alone = matches!(lookup, SavedSelectionLookup::CachedAlone)
+            .then(|| {
+                self.services
+                    .cache
+                    .lock()
+                    .pull_request(pending.pull_request_id)
+                    .ok()
+                    .flatten()
+            })
+            .flatten();
+        let (candidate, origin) = match lookup {
+            SavedSelectionLookup::Listed(listed) => {
+                (RestoreCandidate::Found(listed), SelectionOrigin::Listed)
+            }
+            SavedSelectionLookup::Opened(opened) => {
+                (RestoreCandidate::Found(opened), SelectionOrigin::Opened)
+            }
+            SavedSelectionLookup::Pinned(pinned) => {
+                (RestoreCandidate::Found(pinned), SelectionOrigin::Pinned)
+            }
+            SavedSelectionLookup::PinBeingRead => {
+                (RestoreCandidate::PinBeingRead, SelectionOrigin::Pinned)
+            }
+            SavedSelectionLookup::CachedAlone => (
+                cached_alone
+                    .as_ref()
+                    .map_or(RestoreCandidate::Missing, RestoreCandidate::Found),
+                SelectionOrigin::StackLayer,
+            ),
+            SavedSelectionLookup::Missing => (RestoreCandidate::Missing, SelectionOrigin::Listed),
+        };
+        match SelectionRestore::decide(candidate, phase) {
             SelectionRestore::Select(pull_request) => {
                 // The detail scroll waits for the files; the list scrolls to the row now.
                 let pull_request = pull_request.clone();
@@ -174,7 +192,7 @@ impl ReviewQueue {
                 self.set_selected(Some(pull_request), origin, restore, cx);
                 self.scroll_to_selection();
             }
-            SelectionRestore::WaitForRefresh => {}
+            SelectionRestore::WaitForRefresh | SelectionRestore::WaitForPinRead => {}
             SelectionRestore::Abandon => {
                 self.pending_restore = None;
                 self.record_view_state(cx);

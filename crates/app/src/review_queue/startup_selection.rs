@@ -253,7 +253,7 @@ mod tests {
         // A saved Others ID absent from the cache gets the same full-refresh opportunity.
         assert_eq!(
             super::super::selection_restore::SelectionRestore::decide(
-                None,
+                super::super::restore_candidate::RestoreCandidate::Missing,
                 RestorePhase::Refreshing
             ),
             super::super::selection_restore::SelectionRestore::WaitForRefresh

@@ -34,6 +34,7 @@
 //! - `refresh_outcome.rs`: `RefreshOutcome`, whether a refresh succeeded.
 //! - `selection_restore.rs`: decides how a selection saved before a relaunch is restored.
 //! - `startup_selection.rs`: chooses the first Mine stack or standalone PR when launch has no selection.
+//! - `restore_candidate.rs`: `RestoreCandidate`, what looking for a saved selection found (it, a pin being read, nothing).
 //! - `restore_phase.rs`: `RestorePhase`, which queue a saved selection is matched against.
 //! - `queue_lists.rs`: `QueueLists`, the authored, review-requested, reviewed, others', opened and pinned lists.
 //! - `hidden_branches.rs`: whether the hidden branch rules hide a pull request, and the lists without those.
@@ -146,6 +147,7 @@ mod refresh_throttle;
 mod refreshed_version;
 mod repo_group;
 mod resolved_target;
+mod restore_candidate;
 mod restore_phase;
 mod review_queue;
 mod review_verdict_badge;

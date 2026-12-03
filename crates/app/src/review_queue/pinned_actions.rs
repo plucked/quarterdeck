@@ -8,6 +8,7 @@ use super::ReviewQueue;
 use super::listed_copy::listed_copy;
 use super::pin_toggle::PinToggle;
 use super::read_pinned::{PinnedReading, read_pinned};
+use super::restore_phase::RestorePhase;
 use super::selection_origin::SelectionOrigin;
 use crate::ui_state::UiStateRecorder;
 
@@ -164,7 +165,9 @@ impl ReviewQueue {
     /// the selection takes it by the same rule when it is that one; the
     /// pinned rows are cached by the same rule (`save_pinned`). A throttle
     /// holds the refresh schedule and moves the timed refresh armed
-    /// already; a failure keeps the last copy (stderr).
+    /// already; a failure keeps the last copy (stderr). A saved selection
+    /// that waited for the read (a pin not read yet) is then restored, or
+    /// given up for the startup pick when the read did not bring it.
     pub(super) fn apply_pinned_reading(&mut self, reading: PinnedReading, cx: &mut Context<Self>) {
         // This read is over: nothing waits for it any more.
         let awaited = std::mem::take(&mut self.pins_being_read);
@@ -201,6 +204,10 @@ impl ReviewQueue {
         if is_changed {
             self.show_changed_pins(cx);
         }
+
+        // A saved selection that waited for this read is restored now, or given up for the startup pick.
+        self.restore_selection(RestorePhase::Refreshed, cx);
+        self.select_startup_default(RestorePhase::Refreshed, cx);
     }
 
     /// The origin of selecting `id` from a row: listed when a regular list
