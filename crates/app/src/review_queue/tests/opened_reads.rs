@@ -1,8 +1,10 @@
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Entity, Task, TestAppContext, VisualTestContext};
 use qd_github::{PullRequest, PullRequestState};
 
 use super::queue_window::{QueueSetup, click, mine, queue_window_from, selection, third_gadget};
 use crate::review_queue::ReviewQueue;
+use crate::review_queue::open_target::OpenTarget;
+use crate::review_queue::pull_request_opening::OpeningPullRequest;
 use crate::review_queue::selection_origin::SelectionOrigin;
 use crate::shared_cache::SharedCache;
 
@@ -132,4 +134,45 @@ fn a_lagging_reread_keeps_a_close_here_until_a_newer_reopen(cx: &mut TestAppCont
         states(&queue, &cache, &mut visual),
         [PullRequestState::Open; 3]
     );
+}
+
+/// Opening by number a pull request merged here while the fetch ran (it
+/// was removed from the Opened group, the detail still showing it): the
+/// answer, from before the merge, goes back into the Opened group merged,
+/// with its newer title; the selection and the cached row stay merged.
+#[gpui::test]
+fn an_opening_landing_after_a_merge_here_keeps_it_merged(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let (queue, cache, mut visual) = opened_and_selected(cx, directory.path());
+
+    // #9 leaves the Opened group (still shown); it is opened by number again, and merged meanwhile.
+    queue.update(&mut visual, |queue, cx| {
+        queue.remove_opened(9, cx);
+        queue.on_pull_request_finished(9, PullRequestState::Merged, FINISHED_AT, cx);
+    });
+    visual.run_until_parked();
+
+    // The fetch's open answer, from before the merge, lands.
+    let mut answer = read_at(BEFORE_FINISH);
+    answer.title = "Renamed before the merge".into();
+    queue.update_in(&mut visual, |queue, window, cx| {
+        queue.opening = Some(OpeningPullRequest {
+            target: OpenTarget {
+                repo: third_gadget().repo,
+                number: 9,
+            },
+            _task: Task::ready(()),
+        });
+        queue.finish_opening(Ok(answer), window, cx);
+    });
+    visual.run_until_parked();
+
+    assert_eq!(
+        states(&queue, &cache, &mut visual),
+        [PullRequestState::Merged; 3]
+    );
+    let title = queue.read_with(&visual, |queue, _| {
+        queue.lists().find_opened(9).unwrap().title.clone()
+    });
+    assert_eq!(title, "Renamed before the merge");
 }

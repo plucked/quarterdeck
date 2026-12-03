@@ -2,6 +2,8 @@ use gpui::{Context, Task, Window};
 use qd_github::{GitHubClient, PullRequest};
 
 use super::ReviewQueue;
+use super::cache_read_copy::cache_read_copy;
+use super::listed_copy::listed_copy;
 use super::open_target::OpenTarget;
 use super::opening_plan::OpeningPlan;
 use super::resolved_target::ResolvedTarget;
@@ -91,7 +93,10 @@ impl ReviewQueue {
     /// Shows what the running open fetched: where a tab shows it, in its
     /// pin when it was a pin not read yet, else in the Opened group,
     /// selected either way, the typed target remembered as that pull
-    /// request; or why it could not be opened.
+    /// request; or why it could not be opened. A copy the queue knows
+    /// already (the selection, say, merged here while the fetch ran) takes
+    /// the answer by [`listed_copy`], so it never undoes a merge known
+    /// here nor, unless newer, a close.
     pub(super) fn finish_opening(
         &mut self,
         fetched: anyhow::Result<PullRequest>,
@@ -102,7 +107,12 @@ impl ReviewQueue {
             return;
         };
         match fetched {
-            Ok(pull_request) => {
+            Ok(fetched) => {
+                // A known merge or close here outlives an answer asked before it.
+                let pull_request = match self.known_pull_request(fetched.id) {
+                    Some(known) => listed_copy(known, &fetched),
+                    None => fetched,
+                };
                 // A renamed repository answers under its new name: the typed one now means this id.
                 self.resolved.push(ResolvedTarget {
                     target: opening.target,
@@ -145,8 +155,10 @@ impl ReviewQueue {
 
 /// Fetches pull request `target` (open, closed or merged) with its
 /// branches, viewer review and stack membership, and caches it so its
-/// files can be stored and a relaunch can show it again. An issue's number
-/// is refused (`GitHubError::NotAPullRequest`).
+/// files can be stored and a relaunch can show it again, by the rule of
+/// [`cache_read_copy`] (a merge or close recorded on its cached row while
+/// the fetch ran is kept). An issue's number is refused
+/// (`GitHubError::NotAPullRequest`).
 ///
 /// Blocking: runs on the background executor.
 fn fetch_opened(
@@ -158,6 +170,5 @@ fn fetch_opened(
     let mut pull_request = client.pull_request_by_number(&target.repo, target.number)?;
     let repo = pull_request.repo.clone();
     client.fill_missing_branches(&repo, std::slice::from_mut(&mut pull_request))?;
-    cache.lock().put_pull_request(&pull_request)?;
-    Ok(pull_request)
+    cache_read_copy(cache, pull_request)
 }

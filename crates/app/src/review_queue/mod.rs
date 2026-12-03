@@ -66,6 +66,7 @@
 //! - `open_target.rs`: `OpenTarget`, a pull request an "Open …" row fetches, and which rows a reference offers.
 //! - `queue_search_actions.rs`: the search field's events and cmd-k.
 //! - `first_result.rs`: `FirstResult`, what Return in the search field opens.
+//! - `cache_read_copy.rs`: `cache_read_copy`, caching a pull request just read by the list rule against its cached row (one lock), so a merge or close recorded here holds.
 //! - `listed_copy.rs`: `listed_copy`, a list's copy of a known pull request that never undoes a merge or close known here; `copy_after_read`, the same rule for a direct read (the pins', the Opened group's, the selection's); `keep_known_states`, the same for whole fetched lists.
 //! - `finished_state.rs`: `QueueLists::mark_finished`, a merge or close done here recorded on every copy of the pull request.
 //! - `finished_copies.rs`: `FinishedCopies`, which of the opened and pinned lists a recorded finish changed.
@@ -96,6 +97,7 @@ mod tests;
 
 mod activation_refresh;
 mod after_unpin;
+mod cache_read_copy;
 mod chip_marks;
 mod collapsed_groups;
 mod fetch_queue_lists;
