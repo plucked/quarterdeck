@@ -75,14 +75,24 @@ pub(super) fn list_item_holding<'a>(
 }
 
 /// Whether Return must leave the selection to the code block rules: inside a fence,
-/// or across one, where the fence's own delimiters decide what the break becomes.
+/// or across one, where the fence's own delimiters decide what the break becomes. A closed
+/// code block ends with its closing delimiter: a caret right after it is past the block, so
+/// the quote or list around it decides the break. An unclosed one runs to its block's end,
+/// which a caret there is still in.
 pub(super) fn touches_fence(rich: &RichDocument, selection: &Range<usize>) -> bool {
-    rich.blocks.enclosing_fence(selection).is_some()
-        || rich
-            .blocks
-            .fences()
-            .iter()
-            .any(|fence| selection.start < fence.outer.end && fence.outer.start < selection.end)
+    rich.blocks.fences().iter().any(|fence| {
+        let end = fence
+            .closing
+            .as_ref()
+            .map_or(fence.outer.end, |closing| closing.end);
+        match (selection.is_empty(), &fence.closing) {
+            // A caret: from the opening delimiter to before the closing one's end.
+            (true, Some(_)) => fence.outer.start <= selection.start && selection.start < end,
+            (true, None) => fence.outer.start <= selection.start && selection.start <= end,
+            // A selection: any overlap.
+            (false, _) => selection.start < end && fence.outer.start < selection.end,
+        }
+    })
 }
 
 /// Leaves an empty list item or quote line: the row keeps only `container`, the markers of the

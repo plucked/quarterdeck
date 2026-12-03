@@ -168,6 +168,44 @@ fn shift_return_on_an_empty_quoted_row_under_an_item(cx: &mut TestAppContext) {
     editor.update(visual, |area, _| assert_eq!(area.text(), "> - a\n> \n> "));
 }
 
+/// Return right after the closing fence of a code block in a quote or list item follows that
+/// container's rule: the quote goes on, the list gets its next item; typing lands inside.
+/// Return within the code is unchanged.
+#[gpui::test]
+fn return_after_a_closing_fence_stays_in_the_container(cx: &mut TestAppContext) {
+    let (editor, visual) = composer(cx);
+    for (marked, key, expected) in [
+        ("> ```\n> x\n> ```|", "enter", "> ```\n> x\n> ```\n> x"),
+        (
+            "> ```\n> x\n> ```|",
+            "shift-enter",
+            "> ```\n> x\n> ```\n> x",
+        ),
+        (
+            "> > ```\n> > x\n> > ```|",
+            "enter",
+            "> > ```\n> > x\n> > ```\n> > x",
+        ),
+        ("- ```\n  x\n  ```|", "enter", "- ```\n  x\n  ```\n- x"),
+        (
+            "> - ```\n>   x\n>   ```|",
+            "enter",
+            "> - ```\n>   x\n>   ```\n> - x",
+        ),
+        // Inside the code, or before its closing fence: the code block's own rule.
+        ("> ```\n> x|\n> ```", "enter", "> ```\n> x\n> x\n> ```"),
+        // An unfinished code block runs to the end: the caret there is in the code.
+        ("> ```\n> x|", "enter", "> ```\n> x\n> x"),
+    ] {
+        set_marked(&editor, visual, marked);
+        visual.simulate_keystrokes(key);
+        visual.simulate_input("x");
+        editor.update(visual, |area, _| {
+            assert_eq!(area.text(), expected, "{marked:?} {key}");
+        });
+    }
+}
+
 /// Return over a selection spanning rows acts as if the selection were deleted first: the
 /// text after it starts the next quoted line or list item instead of trailing lazily.
 #[gpui::test]
