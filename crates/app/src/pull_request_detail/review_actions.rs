@@ -1,5 +1,6 @@
 use qd_cache::NoteDestination;
 
+use super::changed_files::ChangedFiles;
 use super::comment_editor::EditorTarget;
 use super::comment_placement::CommentPlacement;
 use super::comment_scope::CommentScope;
@@ -66,7 +67,16 @@ impl PullRequestDetail {
             .review()
             .comments
             .file_comment_drafts(self.loaded_files());
-        let review = self.review_mut();
+        let links = self.file_comment_links();
+        // The files and the review are separate fields, so both can be borrowed at once.
+        let loaded_files = self
+            .changed_files
+            .as_ref()
+            .map_or(&[][..], ChangedFiles::loaded);
+        let review = &mut self.review;
+        review
+            .comments
+            .refresh_file_comments(links.as_ref(), loaded_files);
         review.comments.refresh_documents();
         review.cards = review.comments.cards(scope);
         review.file_comment_drafts = file_comment_drafts;

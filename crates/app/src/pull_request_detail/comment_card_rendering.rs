@@ -2,6 +2,7 @@ use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, SharedString, div,
 use qd_cache::{NoteAnchor, NoteDestination, NoteId, ReviewNote};
 use qd_github::{ReviewThread, ThreadComment};
 
+use super::card_place::CardPlace;
 use super::comment_card::CommentCard;
 use super::comment_editor::{CommentEditor, EditorTarget};
 use super::comment_now::CommentNow;
@@ -10,6 +11,7 @@ use super::post_report::PostReport;
 use super::pull_request_detail::PullRequestDetail;
 use super::review_comments::note_key;
 use super::single_comment_kind::SingleCommentKind;
+use super::thread_label::ThreadLabel;
 use super::thread_link::thread_link;
 use super::thread_resolution::ThreadResolution;
 use crate::avatar_images::Avatar;
@@ -31,6 +33,10 @@ const COPY_LINK_TOOLTIP: &str = "Copy link to this conversation";
 const COPIED_ICON: &str = "icons/check.svg";
 /// The mark on a GitHub comment that goes, or went, to GitHub on its file.
 const FILE_COMMENT_MARK: &str = "File comment";
+/// What a GitHub comment on the whole file read back is, when it links lines.
+const LINKED_FILE_COMMENT_TOOLTIP: &str = "Posted on GitHub as a comment on the file, with a link to these lines: GitHub's API takes line comments only on changed lines and their context.";
+/// What a GitHub comment on the whole file read back is, without a link.
+const FILE_COMMENT_TOOLTIP: &str = "A comment on the whole file.";
 /// Why a GitHub draft beyond the patch carries the mark.
 pub(super) const FILE_COMMENT_DRAFT_TOOLTIP: &str = "GitHub's API takes line comments only on changed lines and their context, so this goes to GitHub as a comment on the file, led by a link to its lines.";
 /// The narrowest an editor's hint gets beside its buttons (narrower, the
@@ -42,8 +48,9 @@ const EDITOR_HINT_WIDTH: f32 = 200.;
 /// comment's Edit and Delete.
 #[derive(Default)]
 struct ThreadHeaderParts {
-    /// Resolved, Outdated.
-    badges: Vec<Pill>,
+    /// Resolved, Outdated, then the lines it is on when the card does not
+    /// sit under them (`ThreadLabel`).
+    badges: Vec<AnyElement>,
     /// Copy link, first among the actions.
     link: Option<IconButton>,
     /// Resolve or Reopen, last among the actions.
@@ -62,6 +69,7 @@ impl PullRequestDetail {
     pub(super) fn render_comment_card_row(
         &self,
         card: usize,
+        place: CardPlace,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(placed) = self.review().cards.get(card) else {
@@ -75,7 +83,7 @@ impl PullRequestDetail {
                 .as_ref()
                 .and_then(|state| state.threads.get(*thread))
                 .map(|thread| {
-                    self.render_thread_card(thread, replies, cx)
+                    self.render_thread_card(thread, replies, place, cx)
                         .into_any_element()
                 }),
             CommentCard::Note(id) => self
@@ -203,12 +211,13 @@ impl PullRequestDetail {
         &self,
         thread: &ReviewThread,
         replies: &[NoteId],
+        place: CardPlace,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let thread_id = thread.id.clone();
 
         // Every comment, the first with the conversation's state and actions.
-        let mut thread_parts = Some(self.thread_header_parts(thread, cx));
+        let mut thread_parts = Some(self.thread_header_parts(thread, place, cx));
         let mut card = card_frame().debug_selector(|| format!("thread-card-{thread_id}"));
         for comment in &thread.comments {
             card = card.child(self.render_thread_comment(comment, thread_parts.take(), cx));
@@ -273,23 +282,46 @@ impl PullRequestDetail {
     }
 
     /// What the first comment's header shows for the whole conversation:
-    /// its Resolved and Outdated badges, the copy-link button (an `https`
-    /// link only) and Resolve / Reopen when GitHub permits it.
+    /// its Resolved and Outdated badges, the lines it is on when its card at
+    /// `place` does not sit under them (a file comment's linked lines with
+    /// its mark), the copy-link button (an `https` link only) and Resolve /
+    /// Reopen when GitHub permits it.
     fn thread_header_parts(
         &self,
         thread: &ReviewThread,
+        place: CardPlace,
         cx: &mut Context<Self>,
     ) -> ThreadHeaderParts {
         // The conversation's state.
         let mut badges = Vec::new();
         if thread.is_resolved {
-            badges.push(render_badge("Resolved", theme::success()));
+            badges.push(render_badge("Resolved", theme::success()).into_any_element());
         }
         if thread.is_outdated {
             let original = thread
                 .original_line
                 .map_or_else(String::new, |line| format!(" (was line {line})"));
-            badges.push(render_badge(format!("Outdated{original}"), theme::muted()));
+            badges.push(
+                render_badge(format!("Outdated{original}"), theme::muted()).into_any_element(),
+            );
+        }
+
+        // The lines it is on, when the card does not sit under them.
+        let lines = self.review().comments.file_comment_lines(&thread.id);
+        match ThreadLabel::decide(thread, lines, place) {
+            ThreadLabel::None => {}
+            ThreadLabel::Lines(label) => badges.push(render_lines_label(label)),
+            ThreadLabel::FileComment(label) => {
+                let tooltip = match label {
+                    Some(_) => LINKED_FILE_COMMENT_TOOLTIP,
+                    None => FILE_COMMENT_TOOLTIP,
+                };
+                badges.extend(label.map(render_lines_label));
+                badges.push(render_file_comment_mark(
+                    element_id("thread-file-comment", &thread.id),
+                    tooltip,
+                ));
+            }
         }
 
         // Its link, then resolving or reopening it.
@@ -357,7 +389,7 @@ impl PullRequestDetail {
 
         // Who wrote it and when, then the badges: the conversation's, then its own.
         if comment.is_pending {
-            badges.push(render_badge("Pending on GitHub", theme::accent()));
+            badges.push(render_badge("Pending on GitHub", theme::accent()).into_any_element());
         }
         let selector = |name: &'static str| move || format!("{name}-{}", comment.id);
         let leading = div()
@@ -719,6 +751,14 @@ fn now_button_label(now: CommentNow, kind: SingleCommentKind) -> SharedString {
             format!("{}  ⇧⌘↩", kind.now_label()).into()
         }
     }
+}
+
+/// A card's quiet label of the lines it is about (`Lines 100–110`).
+fn render_lines_label(label: String) -> AnyElement {
+    div()
+        .text_color(theme::subtle())
+        .child(NumberFlow::label(label))
+        .into_any_element()
 }
 
 /// The quiet "File comment" mark with `tooltip` saying why, under `id`

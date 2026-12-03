@@ -5,6 +5,7 @@ use qd_cache::{DiffLayout, DiffViewSettings};
 use qd_diff::{GapPlace, WhitespaceMode};
 use qd_github::LineSide;
 
+use super::card_place::CardPlace;
 use super::changed_files::ChangedFiles;
 use super::comment_placement::CommentPlacement;
 use super::detail_content::DetailContent;
@@ -166,7 +167,11 @@ impl DetailRowList {
                 .cards_of(file)
                 .iter()
                 .filter(|card| !placed.contains(card))
-                .map(|card| DetailRow::CommentCard { file, card: *card })
+                .map(|card| DetailRow::CommentCard {
+                    file,
+                    card: *card,
+                    place: CardPlace::UnderHeader,
+                })
                 .collect();
             rows.splice(1..1, unplaced);
         }
@@ -252,7 +257,11 @@ fn push_comment_rows(
     for line in &lines {
         for card in comments.cards_on(*line) {
             if placed.insert(*card) {
-                rows.push(DetailRow::CommentCard { file, card: *card });
+                rows.push(DetailRow::CommentCard {
+                    file,
+                    card: *card,
+                    place: CardPlace::OnLine,
+                });
             }
         }
     }
@@ -463,7 +472,11 @@ mod tests {
                 &comments,
             )
         };
-        let note = DetailRow::CommentCard { file: 1, card: 0 };
+        let note = DetailRow::CommentCard {
+            file: 1,
+            card: 0,
+            place: CardPlace::OnLine,
+        };
 
         // Viewing the file folds its inline diff, removing its comment rows too.
         review.set_viewed(&files[1], true);
@@ -680,6 +693,49 @@ mod tests {
         assert!(list.rows.contains(&DetailRow::FileNote {
             file: 0,
             note: FileNote::NoPatch
+        }));
+    }
+
+    /// A conversation on a line the diff does not show (made on GitHub's
+    /// website outside the hunks) sits under the file header, marked so;
+    /// one on a shown line sits under it.
+    #[test]
+    fn a_card_on_a_line_not_shown_sits_under_the_header() {
+        use crate::pull_request_detail::comment_card::CommentCard;
+        use crate::pull_request_detail::placed_card::PlacedCard;
+
+        let files = [loaded("a.rs", Some(PATCH))];
+        let card = |line| PlacedCard {
+            card: CommentCard::Note(qd_cache::NoteId::generate()),
+            path: "a.rs".into(),
+            anchor: Some((LineSide::New, line)),
+            start_line: None,
+        };
+        let comments = CommentPlacement::build(
+            &[card(412), card(2)],
+            |path| files.iter().position(|file| file.filename() == path),
+            None,
+        );
+        let review = FileReviewState::for_loaded(&files, &[], LargeDiffs::Shown);
+        let rows = DetailRowList::file_rows(
+            0,
+            &files[0],
+            review.state_of(&files[0]),
+            DiffViewSettings::default(),
+            &comments,
+        );
+        assert_eq!(
+            rows[1],
+            DetailRow::CommentCard {
+                file: 0,
+                card: 0,
+                place: CardPlace::UnderHeader
+            }
+        );
+        assert!(rows.contains(&DetailRow::CommentCard {
+            file: 0,
+            card: 1,
+            place: CardPlace::OnLine
         }));
     }
 }

@@ -239,7 +239,9 @@ impl PullRequestDetail {
                 })
             }
             DetailRow::FileEnd { .. } => render_file_end().into_any_element(),
-            DetailRow::CommentCard { card, .. } => self.render_comment_card_row(card, cx),
+            DetailRow::CommentCard { card, place, .. } => {
+                self.render_comment_card_row(card, place, cx)
+            }
             DetailRow::Composer { .. } => self.render_composer_row(cx),
         };
         div()

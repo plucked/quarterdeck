@@ -3,11 +3,16 @@ use std::sync::Arc;
 
 use gpui::SharedString;
 use qd_cache::{NoteAnchor, NoteDestination, NoteId, ReviewNote, ReviewSummary};
-use qd_github::{LineSide, PullRequestReviewState, ReviewEvent, ReviewThread, ThreadSubjectType};
+use qd_github::{
+    BlobPermalink, LineSide, PullRequestReviewState, ReviewEvent, ReviewThread, ThreadComment,
+    ThreadSubjectType,
+};
 use qd_markdown::MarkdownDocument;
 
 use super::comment_card::CommentCard;
 use super::comment_scope::CommentScope;
+use super::file_comment_lines::FileCommentLines;
+use super::file_comment_links::FileCommentLinks;
 use super::loaded_file::LoadedFile;
 use super::patch_coverage::PatchCoverage;
 use super::placed_card::PlacedCard;
@@ -29,6 +34,10 @@ pub struct ReviewComments {
     /// Parsed bodies by comment key (a GitHub node id, or `note-<id>`), with
     /// the text they were parsed from.
     documents: HashMap<String, (String, Arc<MarkdownDocument>)>,
+    /// The lines each GitHub conversation on a whole file is about, by
+    /// thread id, read back from the link leading its first comment
+    /// (`refresh_file_comments`); file conversations without one are absent.
+    file_comments: HashMap<String, FileCommentLines>,
 }
 
 impl ReviewComments {
@@ -51,14 +60,15 @@ impl ReviewComments {
                     })
                     .map(|note| note.id)
                     .collect();
+                let (anchor, start_line) = self.thread_place(thread);
                 cards.push(PlacedCard {
                     card: CommentCard::Thread {
                         thread: index,
                         replies,
                     },
                     path: thread.path.clone(),
-                    anchor: thread_anchor(thread),
-                    start_line: thread.start_line,
+                    anchor,
+                    start_line,
                 });
             }
         }
@@ -86,6 +96,58 @@ impl ReviewComments {
             }
         }
         cards
+    }
+
+    /// The lines GitHub conversation `thread_id` on a whole file is about,
+    /// when its first comment links them.
+    pub fn file_comment_lines(&self, thread_id: &str) -> Option<FileCommentLines> {
+        self.file_comments.get(thread_id).copied()
+    }
+
+    /// Reads again which lines each GitHub conversation on a whole file is
+    /// about, from the link leading its first comment, against `links` (the
+    /// shown repository and commits) and the previous names of `files`.
+    pub fn refresh_file_comments(
+        &mut self,
+        links: Option<&FileCommentLinks>,
+        files: &[LoadedFile],
+    ) {
+        let threads = self.github.as_ref().map_or(&[][..], |state| &state.threads);
+        self.file_comments = links.map_or_else(HashMap::new, |links| {
+            threads
+                .iter()
+                .filter_map(|thread| {
+                    let previous_name = files
+                        .iter()
+                        .find(|loaded| loaded.filename() == thread.path)
+                        .and_then(|loaded| loaded.file.previous_filename.as_deref());
+                    let linked = links.lines_of(thread, previous_name)?;
+                    Some((thread.id.clone(), linked))
+                })
+                .collect()
+        });
+    }
+
+    /// Where a GitHub conversation's card sits, and the first line of its
+    /// span: under its line on its side (none when outdated: its line is
+    /// gone); a conversation on the whole file under the lines its link
+    /// names at a shown commit, else under the file header, never at its
+    /// `line` 1, which is GitHub's placeholder, not a line.
+    fn thread_place(&self, thread: &ReviewThread) -> (Option<(LineSide, u32)>, Option<u32>) {
+        match thread.subject_type {
+            ThreadSubjectType::Line => (
+                thread.line.map(|line| (thread.side, line)),
+                thread.start_line,
+            ),
+            ThreadSubjectType::File => {
+                self.file_comments
+                    .get(&thread.id)
+                    .map_or((None, None), |lines| {
+                        let anchor = lines.anchor();
+                        (anchor, anchor.and(lines.start_line()))
+                    })
+            }
+        }
     }
 
     /// The GitHub drafts of the shown revision on lines beyond the patch of
@@ -144,7 +206,9 @@ impl ReviewComments {
     }
 
     /// Parses every comment body not parsed yet (or changed since), and
-    /// forgets the documents of comments that are gone.
+    /// forgets the documents of comments that are gone. The link leading a
+    /// file comment's first comment, and the blank line after it, are left
+    /// out: the card names the lines instead.
     pub fn refresh_documents(&mut self) {
         let mut bodies: Vec<(String, &str)> = self
             .notes
@@ -152,13 +216,15 @@ impl ReviewComments {
             .map(|note| (note_key(note.id), note.body.as_str()))
             .collect();
         if let Some(state) = &self.github {
-            bodies.extend(
-                state
-                    .threads
-                    .iter()
-                    .flat_map(|thread| &thread.comments)
-                    .map(|comment| (comment.id.clone(), comment.body.as_str())),
-            );
+            for thread in &state.threads {
+                let is_linked = self.file_comments.contains_key(&thread.id);
+                for (index, comment) in thread.comments.iter().enumerate() {
+                    bodies.push((
+                        comment.id.clone(),
+                        shown_body(comment, is_linked && index == 0),
+                    ));
+                }
+            }
         }
         let mut documents = HashMap::new();
         for (key, body) in bodies {
@@ -179,14 +245,14 @@ impl ReviewComments {
     }
 }
 
-/// The line a GitHub conversation sits under: its line on its side; none
-/// for an outdated one (its line is gone) and none for a conversation on the
-/// whole file, whose `line` 1 is GitHub's placeholder, not a line.
-fn thread_anchor(thread: &ReviewThread) -> Option<(LineSide, u32)> {
-    match thread.subject_type {
-        ThreadSubjectType::Line => thread.line.map(|line| (thread.side, line)),
-        ThreadSubjectType::File => None,
+/// What of `comment`'s body shows: all of it, or, for the first comment of
+/// a file comment whose lines are read from its link (`is_linked_first`),
+/// the text after the link and the blank line.
+fn shown_body(comment: &ThreadComment, is_linked_first: bool) -> &str {
+    if is_linked_first && let Some((_, text)) = BlobPermalink::read_comment_body(&comment.body) {
+        return text;
     }
+    &comment.body
 }
 
 /// The document key of a note.
@@ -297,6 +363,116 @@ mod tests {
         assert_eq!(
             comments.file_comment_drafts(&files),
             HashSet::from([comments.notes[0].id])
+        );
+    }
+
+    /// A file conversation on `path` whose first comment is `body`.
+    fn file_thread(id: &str, path: &str, body: &str) -> ReviewThread {
+        let mut thread = thread(id, ThreadSubjectType::File, Some(1));
+        thread.path = path.into();
+        thread.comments = vec![ThreadComment {
+            id: format!("C_{id}"),
+            url: String::new(),
+            author_login: "reviewer".into(),
+            author_avatar_url: String::new(),
+            body: body.into(),
+            created_at: String::new(),
+            is_pending: false,
+            can_update: true,
+            can_delete: true,
+        }];
+        thread
+    }
+
+    /// File comments read back: one linking the head's lines sits under the
+    /// last of them on the new side, one linking the base's lines under the
+    /// name before a rename on the old side, one linking another commit
+    /// under the file header; the link line goes from the shown body (the
+    /// stored body keeps it), and a body without a link shows whole.
+    #[test]
+    fn file_comments_sit_under_the_lines_they_link() {
+        use qd_diff::DiffOptions;
+        use qd_github::{PullRequestFile, RepoRef};
+
+        const HEAD: &str = "8d0e4d1b891fa68ae8b14a40765448f6627420fe";
+        const BASE: &str = "b1d0952c9ed577acfe701ca70a8e2b66a248f67a";
+        const OTHER: &str = "1111111111111111111111111111111111111111";
+        let files = [LoadedFile::build(
+            PullRequestFile {
+                filename: "src/new.rs".into(),
+                previous_filename: Some("src/old.rs".into()),
+                status: "renamed".into(),
+                additions: 1,
+                deletions: 1,
+                patch: Some("@@ -1 +1 @@\n-a\n+b".into()),
+                sha: None,
+            },
+            DiffOptions::default(),
+        )];
+        let link = |commit: &str, path: &str, lines: &str| {
+            format!("https://github.com/octo/widgets/blob/{commit}/{path}#{lines}\n\nWhy?")
+        };
+        let mut comments = ReviewComments {
+            github: Some(PullRequestReviewState {
+                pull_request_node_id: "PR".into(),
+                viewer_login: "reader".into(),
+                viewer_is_author: false,
+                pending_review_id: None,
+                pending_review_commit: None,
+                threads: vec![
+                    file_thread("head", "src/new.rs", &link(HEAD, "src/new.rs", "L100-L110")),
+                    file_thread("base", "src/new.rs", &link(BASE, "src/old.rs", "L98")),
+                    file_thread("other", "src/new.rs", &link(OTHER, "src/new.rs", "L7-L9")),
+                    file_thread("plain", "src/new.rs", "About the whole file."),
+                ],
+            }),
+            ..ReviewComments::default()
+        };
+        let links = FileCommentLinks::new(
+            RepoRef {
+                owner: "octo".into(),
+                name: "widgets".into(),
+            },
+            Some(HEAD.into()),
+            Some(BASE.into()),
+        );
+        comments.refresh_file_comments(Some(&links), &files);
+        comments.refresh_documents();
+        let places: Vec<_> = comments
+            .cards(CommentScope::GitHubAndLocal)
+            .into_iter()
+            .map(|card| (card.anchor, card.start_line))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                (Some((LineSide::New, 110)), Some(100)),
+                (Some((LineSide::Old, 98)), None),
+                (None, None),
+                (None, None),
+            ]
+        );
+        assert_eq!(
+            comments
+                .file_comment_lines("other")
+                .map(FileCommentLines::label),
+            Some("Lines 7–9".to_owned())
+        );
+        assert_eq!(comments.file_comment_lines("plain"), None);
+        let shown = |id: &str| comments.documents.get(id).map(|(body, _)| body.clone());
+        assert_eq!(shown("C_head").as_deref(), Some("Why?"));
+        assert_eq!(shown("C_other").as_deref(), Some("Why?"));
+        assert_eq!(shown("C_plain").as_deref(), Some("About the whole file."));
+        let stored = &comments.github.as_ref().unwrap().threads[0].comments[0].body;
+        assert!(stored.starts_with("https://github.com/octo/widgets/blob/"));
+
+        // Without the shown commits known, no link is read: all under the header.
+        comments.refresh_file_comments(None, &files);
+        assert!(
+            comments
+                .cards(CommentScope::GitHubAndLocal)
+                .iter()
+                .all(|card| card.anchor.is_none())
         );
     }
 }

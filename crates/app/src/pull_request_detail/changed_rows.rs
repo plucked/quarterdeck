@@ -76,7 +76,11 @@ mod tests {
     /// A comment card is replaced even when its row value is the same.
     #[test]
     fn comment_rows_always_change() {
-        let card = DetailRow::CommentCard { file: 0, card: 0 };
+        let card = DetailRow::CommentCard {
+            file: 0,
+            card: 0,
+            place: crate::pull_request_detail::card_place::CardPlace::OnLine,
+        };
         let rows = [line(0), card, line(1)];
         assert_eq!(
             ChangedRows::between(&rows, &rows),

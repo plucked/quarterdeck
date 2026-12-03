@@ -79,7 +79,11 @@ mod tests {
                     new: Some(4),
                 },
             },
-            DetailRow::CommentCard { file: 0, card: 0 },
+            DetailRow::CommentCard {
+                file: 0,
+                card: 0,
+                place: crate::pull_request_detail::card_place::CardPlace::OnLine,
+            },
             DetailRow::FileEnd { file: 0 },
         ];
         assert_eq!(PlaceInFile::of_row(&rows, 0), PlaceInFile::Start);

@@ -1,5 +1,6 @@
 use qd_diff::SplitRow;
 
+use super::card_place::CardPlace;
 use crate::diff_view::FileNote;
 
 /// One row of the virtualized detail pane. Files, hunks and lines are
@@ -44,10 +45,12 @@ pub enum DetailRow {
     FileEnd {
         file: usize,
     },
-    /// A card of review comments in file `file` (an index into the detail's cards).
+    /// A card of review comments in file `file` (an index into the detail's
+    /// cards), under its line or under the file header.
     CommentCard {
         file: usize,
         card: usize,
+        place: CardPlace,
     },
     /// The editor of a new comment, under its line in file `file`.
     Composer {

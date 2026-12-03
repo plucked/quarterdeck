@@ -112,9 +112,12 @@
 //! - `placed_card.rs`: `PlacedCard`, a card with the file and line it goes under.
 //! - `comment_placement.rs`: `CommentPlacement`, which line each card and the composer go under.
 //! - `diff_line_ref.rs`: `DiffLineRef`, one line of a loaded file's diff, by file, side and number.
+//! - `card_place.rs`: `CardPlace`, whether a comment card's row sits under its line or under the file header.
+//! - `thread_label.rs`: `ThreadLabel`, what a GitHub conversation's card says about its lines: a file comment's linked lines, or the line of one the diff does not show.
 //! - `comment_range.rs`: `CommentRange`, the lines the comment being written is about.
 //! - `patch_coverage.rs`: `PatchCoverage`, whether a comment's lines lie in one hunk of GitHub's patch or beyond it: the one decision every GitHub comment follows.
-//! - `file_comment_links.rs`: `FileCommentLinks`, the repository and shown commits a file comment's link to its lines is written against.
+//! - `file_comment_links.rs`: `FileCommentLinks`, the repository and shown commits a file comment's link to its lines is written and read back against.
+//! - `file_comment_lines.rs`: `FileCommentLines` and `LinkedCommit`, the lines a file comment read back links, and where its card sits.
 //! - `github_placement.rs`: `GitHubPlacement`, how a GitHub comment on lines goes: a line conversation, a file comment linking them, or nothing without full commits; the composer's notice.
 //! - `comment_scope.rs`: `CommentScope`, whether GitHub's comments show with the local notes.
 //! - `composer_opening.rs`: `ComposerOpening`, a new comment or stretching the open one.
@@ -207,6 +210,7 @@ mod brief_pane_rendering;
 mod brief_pane_tests;
 mod brief_row;
 mod candidate_file;
+mod card_place;
 mod change_diff_of;
 mod changed_files;
 mod changed_rows;
@@ -254,6 +258,7 @@ mod failure_certainty;
 mod fetch_changed_files;
 mod fetch_combined_files;
 mod fetch_file_text;
+mod file_comment_lines;
 mod file_comment_links;
 mod file_direction;
 mod file_loading;
@@ -346,6 +351,7 @@ mod sticky_header_rendering;
 mod studio_request;
 mod summary_rendering;
 mod syntax_highlighting;
+mod thread_label;
 mod thread_link;
 mod thread_link_copying;
 mod thread_resolution;
