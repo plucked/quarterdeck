@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::ops::Range;
 
 use pulldown_cmark::{Event, Tag};
@@ -67,47 +66,49 @@ impl BlockContainers {
     /// Every line inside a quote or list item that lacks a marker or the indentation one of
     /// them asks for: the parser reads such a line as a lazy continuation of the paragraph
     /// above, since anything else would have closed the block. Blank lines are left out.
+    ///
+    /// One walk over the rows with the containers open at each: the containers come in the
+    /// order the parser opened them (by start), so each is opened and closed once, and the work
+    /// grows with the text, not with rows times containers.
     pub(crate) fn lazy_lines(&self, source: &str) -> Vec<LazyLine> {
-        // Each row start strictly inside a container: its first row opens it and is not checked.
-        let mut rows = BTreeSet::new();
-        for container in &self.containers {
-            let inside = &source[container.range.clone()];
-            rows.extend(
-                inside
-                    .match_indices('\n')
-                    .map(|(offset, _)| container.range.start + offset + 1)
-                    .filter(|row| *row < container.range.end),
-            );
+        let mut lazy_lines = Vec::new();
+        // The containers around the current row, outermost first, and those not reached yet.
+        let mut open: Vec<&BlockContainer> = Vec::new();
+        let mut unopened = self.containers.iter().peekable();
+        for (newline, _) in source.match_indices('\n') {
+            let row = newline + 1;
+            // Open the blocks that start before this row, then drop those that end before it:
+            // a row strictly inside a container is checked, its first row opens it.
+            while let Some(container) = unopened.next_if(|container| container.range.start < row) {
+                open.push(container);
+            }
+            open.retain(|container| row < container.range.end);
+            lazy_lines.extend(lazy_line_at(source, row, &open));
         }
-
-        // Check each row against the containers around it, outermost first.
-        rows.into_iter()
-            .filter_map(|row| {
-                let line_end = source[row..]
-                    .find('\n')
-                    .map_or(source.len(), |end| row + end);
-                let around = self
-                    .containers
-                    .iter()
-                    .filter(|container| container.range.start < row && row < container.range.end)
-                    .collect::<Vec<_>>();
-                let markers = carried_markers(
-                    &source[row..line_end],
-                    around.iter().map(|container| container.kind),
-                )?;
-                // The innermost block's first row, up to its content, shows where the line sits.
-                let innermost = around.last()?;
-                let opening_row = source[..innermost.range.start]
-                    .rfind('\n')
-                    .map_or(0, |newline| newline + 1);
-                Some(LazyLine {
-                    row,
-                    markers_end: row + markers,
-                    opening: opening_row..innermost.content_start,
-                })
-            })
-            .collect()
+        lazy_lines
     }
+}
+
+/// The lazy line starting at `row`, if it lacks a marker or the indentation one of the
+/// containers `around` it (outermost first) asks for.
+fn lazy_line_at(source: &str, row: usize, around: &[&BlockContainer]) -> Option<LazyLine> {
+    let innermost = around.last()?;
+    let line_end = source[row..]
+        .find('\n')
+        .map_or(source.len(), |end| row + end);
+    let markers = carried_markers(
+        &source[row..line_end],
+        around.iter().map(|container| container.kind),
+    )?;
+    // The innermost block's first row, up to its content, shows where the line sits.
+    let opening_row = source[..innermost.range.start]
+        .rfind('\n')
+        .map_or(0, |newline| newline + 1);
+    Some(LazyLine {
+        row,
+        markers_end: row + markers,
+        opening: opening_row..innermost.content_start,
+    })
 }
 
 /// How far a line's container markers reach when it lacks one the `containers` (outermost
@@ -287,5 +288,38 @@ mod tests {
         ] {
             assert_eq!(lazy(source), [], "{source:?}");
         }
+    }
+
+    /// A long quoted list finds every lazy line under its items, and only those: rows carrying
+    /// the quote marker but not the item's indentation, and rows carrying nothing.
+    #[test]
+    fn long_quoted_lists_find_every_lazy_line() {
+        // Set up: 4,000 quoted items, a lazy line under every tenth, a bare one every hundredth.
+        let mut source = String::new();
+        let mut expected = Vec::new();
+        for index in 0..4_000 {
+            let item = format!("> - item {index}\n>   indented {index}\n");
+            source.push_str(&item);
+            if index % 10 == 0 {
+                let line = format!("> lazy {index}");
+                source.push_str(&line);
+                source.push('\n');
+                expected.push((line, "> ".to_owned()));
+            }
+            if index % 100 == 0 {
+                let line = format!("bare {index}");
+                source.push_str(&line);
+                source.push('\n');
+                expected.push((line, String::new()));
+            }
+        }
+
+        // Expect exactly those lines, in source order, with the markers each carries.
+        let found = lazy(&source)
+            .into_iter()
+            .map(|(line, markers)| (line.to_owned(), markers.to_owned()))
+            .collect::<Vec<_>>();
+        assert_eq!(found.len(), 440);
+        assert_eq!(found, expected);
     }
 }

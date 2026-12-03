@@ -241,15 +241,19 @@ fn shape(
         ..TextAreaLayout::default()
     };
 
-    // One wrapped line per `\n`-separated line, stacked from the top.
-    let leads = rich.map_or(&[][..], RichDocument::row_leads);
+    // One wrapped line per `\n`-separated line, stacked from the top. The leads are in display
+    // order, so one cursor walks them beside the lines.
+    let mut leads = rich
+        .map_or(&[][..], RichDocument::row_leads)
+        .iter()
+        .peekable();
     let mut start = 0;
     for line_text in text.split('\n') {
         // A lazy line inside a quote or item is drawn after its block's prefix, and wraps
         // in the room left beside it.
+        while leads.next_if(|lead| lead.line_start < start).is_some() {}
         let lead = leads
-            .iter()
-            .find(|lead| lead.line_start == start)
+            .next_if(|lead| lead.line_start == start)
             .zip(rich)
             .map(|(lead, rich)| shape_lead(&rich.text[lead.prefix.clone()], color, style, window));
         let indent = lead.as_ref().map_or(px(0.), |lead| lead.width);
