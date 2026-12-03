@@ -2,11 +2,11 @@ use std::time::Duration;
 
 use crate::github_client::graphql_error;
 use crate::review_queries::{
-    ADD_REPLY_MUTATION, ADD_REVIEW_MUTATION, ADD_THREAD_MUTATION, AddReviewData, AddThreadData,
-    DELETE_COMMENT_MUTATION, DELETE_REVIEW_MUTATION, IgnoredData, PENDING_REVIEW_QUERY,
-    PendingReviewData, RESOLVE_THREAD_MUTATION, REVIEW_STATE_QUERY, ReviewStateData,
-    SUBMIT_REVIEW_MUTATION, UNRESOLVE_THREAD_MUTATION, UPDATE_COMMENT_MUTATION,
+    ADD_REPLY_MUTATION, ADD_REVIEW_MUTATION, DELETE_COMMENT_MUTATION, DELETE_REVIEW_MUTATION,
+    IgnoredData, PENDING_REVIEW_QUERY, PendingReviewData, RESOLVE_THREAD_MUTATION,
+    REVIEW_STATE_QUERY, ReviewStateData, UNRESOLVE_THREAD_MUTATION, UPDATE_COMMENT_MUTATION,
 };
+use crate::review_submitting::{new_review_variables, reply_variables, submit_review_with};
 use crate::{
     GitHubClient, GitHubError, NewReviewThread, PullRequestReviewState, RepoRef, ReviewEvent,
     ReviewSubmission, SubmittedPart,
@@ -57,43 +57,7 @@ impl GitHubClient {
         submission: &ReviewSubmission,
         on_submitted: &mut dyn FnMut(SubmittedPart),
     ) -> Result<(), GitHubError> {
-        if state.pending_review_id.is_some()
-            && state.pending_review_commit.as_deref() != Some(&submission.head_sha)
-        {
-            return Err(graphql_error("The pending review belongs to another revision. Finish or discard it before submitting this review.".into()));
-        }
-        let event = submission.event.as_github();
-        let immediate = state.pending_review_id.is_none() && submission.replies.is_empty();
-        let review_id = if let Some(review_id) = &state.pending_review_id {
-            self.add_threads(review_id, submission, on_submitted)?;
-            review_id.clone()
-        } else {
-            let variables =
-                new_review_variables(&state.pull_request_node_id, submission, immediate);
-            let data: AddReviewData = self.graphql(ADD_REVIEW_MUTATION, &variables)?;
-            let review_id = data.into_review_id().map_err(graphql_error)?;
-            for index in 0..submission.threads.len() {
-                on_submitted(SubmittedPart::Thread(index));
-            }
-            if immediate {
-                return Ok(());
-            }
-            review_id
-        };
-
-        // The replies, then the verdict.
-        for (index, reply) in submission.replies.iter().enumerate() {
-            let _: IgnoredData = self.graphql(
-                ADD_REPLY_MUTATION,
-                &reply_variables(Some(&review_id), &reply.thread_id, &reply.body),
-            )?;
-            on_submitted(SubmittedPart::Reply(index));
-        }
-        let _: IgnoredData = self.graphql(
-            SUBMIT_REVIEW_MUTATION,
-            &serde_json::json!({ "reviewId": review_id, "event": event, "body": submission.body }),
-        )?;
-        Ok(())
+        submit_review_with(self, state, submission, on_submitted)
     }
 
     /// Posts one new conversation on its own, as GitHub's "Add single
@@ -141,32 +105,6 @@ impl GitHubClient {
         data.has_pending_review().map_err(graphql_error)
     }
 
-    /// Adds the submission's threads to pending review `review_id`, one by
-    /// one. An answer without the new conversation is a failure
-    /// ([`GitHubError::ThreadNotCreated`]): GitHub answers so, without an
-    /// error, for a line outside every hunk, having created nothing.
-    fn add_threads(
-        &self,
-        review_id: &str,
-        submission: &ReviewSubmission,
-        on_submitted: &mut dyn FnMut(SubmittedPart),
-    ) -> Result<(), GitHubError> {
-        for (index, thread) in submission.threads.iter().enumerate() {
-            let added: AddThreadData = self.graphql(
-                ADD_THREAD_MUTATION,
-                &pending_thread_variables(review_id, thread),
-            )?;
-            if !added.has_thread() {
-                return Err(GitHubError::ThreadNotCreated {
-                    path: thread.path.clone(),
-                    line: Some(thread.line),
-                });
-            }
-            on_submitted(SubmittedPart::Thread(index));
-        }
-        Ok(())
-    }
-
     /// Discards the viewer's pending review with its comments.
     pub fn discard_pending_review(&self, review_id: &str) -> Result<(), GitHubError> {
         let _: IgnoredData = self.graphql(
@@ -211,21 +149,6 @@ impl GitHubClient {
     }
 }
 
-fn new_review_variables(
-    pr: &str,
-    submission: &ReviewSubmission,
-    immediate: bool,
-) -> serde_json::Value {
-    let threads: Vec<_> = submission.threads.iter().map(draft_thread).collect();
-    let mut variables =
-        serde_json::json!({"pullRequestId":pr,"commit":submission.head_sha,"threads":threads});
-    if immediate {
-        variables["event"] = submission.event.as_github().into();
-        variables["body"] = submission.body.as_str().into();
-    }
-    variables
-}
-
 /// The variables of a review holding only `thread`, submitted at once as a
 /// comment with an empty body: GitHub's single comment.
 fn single_comment_variables(
@@ -241,36 +164,6 @@ fn single_comment_variables(
         replies: vec![],
     };
     new_review_variables(pull_request_node_id, &submission, true)
-}
-
-/// The variables of a reply to `thread_id`: inside pending review
-/// `review_id`, or, without one, left out so the reply is posted on its own.
-fn reply_variables(review_id: Option<&str>, thread_id: &str, body: &str) -> serde_json::Value {
-    let mut variables = serde_json::json!({ "threadId": thread_id, "body": body });
-    if let Some(review_id) = review_id {
-        variables["reviewId"] = review_id.into();
-    }
-    variables
-}
-
-/// The variables of a new thread added to pending review `review_id`: the
-/// thread's fields as in a `DraftPullRequestReviewThread`, plus the review.
-fn pending_thread_variables(review_id: &str, thread: &NewReviewThread) -> serde_json::Value {
-    let mut variables = draft_thread(thread);
-    variables["reviewId"] = review_id.into();
-    variables
-}
-
-/// A new thread as GraphQL's `DraftPullRequestReviewThread`.
-fn draft_thread(thread: &NewReviewThread) -> serde_json::Value {
-    serde_json::json!({
-        "path": thread.path,
-        "body": thread.body,
-        "line": thread.line,
-        "side": thread.side.as_github(),
-        "startLine": thread.start_line,
-        "startSide": thread.start_line.map(|_| thread.side.as_github()),
-    })
 }
 
 fn collect_review_pages(
@@ -304,34 +197,6 @@ mod tests {
             threads: vec![],
         }
     }
-    #[test]
-    fn every_new_review_binds_the_displayed_head_and_pending_mismatch_is_rejected() {
-        let submission = ReviewSubmission {
-            head_sha: "shown".into(),
-            event: ReviewEvent::Approve,
-            body: "Looks good".into(),
-            threads: vec![],
-            replies: vec![],
-        };
-        for immediate in [true, false] {
-            let variables = new_review_variables("PR", &submission, immediate);
-            assert_eq!(variables["commit"], "shown");
-            assert_eq!(variables.get("event").is_some(), immediate);
-        }
-        assert!(ADD_REVIEW_MUTATION.contains("commitOID: $commit"));
-        let mut pending = state();
-        pending.pending_review_id = Some("R".into());
-        for commit in [None, Some("other".into())] {
-            pending.pending_review_commit = commit;
-            let error = GitHubClient::new("unused")
-                .submit_review(&pending, &submission, &mut |_| {
-                    panic!("published a mismatched draft")
-                })
-                .unwrap_err();
-            assert!(error.to_string().contains("another revision"));
-        }
-    }
-
     /// A single comment is one review of event COMMENT with an empty body,
     /// pinned to the displayed head, holding exactly its thread (a range
     /// keeps its start line on the same side).
@@ -391,7 +256,7 @@ mod tests {
             assert_eq!(single["commit"], submitted["commit"]);
             assert_eq!(single["pullRequestId"], submitted["pullRequestId"]);
         }
-        let pending = pending_thread_variables("R_1", &thread);
+        let pending = crate::review_submitting::pending_thread_variables("R_1", &thread);
         for field in ["path", "body", "line", "side", "startLine", "startSide"] {
             assert_eq!(single["threads"][0][field], pending[field], "{field}");
         }

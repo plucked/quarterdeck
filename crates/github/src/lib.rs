@@ -58,6 +58,7 @@
 //! - `review_submission.rs`: `ReviewSubmission`, a review to submit, and its parts.
 //! - `review_queries.rs`: the GraphQL texts of reviewing and their answers.
 //! - `review_requests.rs`: `GitHubClient`'s review calls: state, submit, edit, delete, resolve.
+//! - `review_submitting.rs`: the mutations of a review submission in order and the answers each must hold, through `ReviewMutations` (the client, or recorded answers in tests).
 //! - `merge_method.rs`: `MergeMethod`, merge commit, squash or rebase.
 //! - `merge_options.rs`: `MergeOptions`, what merging or closing can do now, with its parts (its state is a `PullRequestState`).
 //! - `merge_outcome.rs`: `MergeOutcome`, how an asynchronous merge ended or that it runs.
@@ -139,6 +140,7 @@ mod review_event;
 mod review_queries;
 mod review_requests;
 mod review_submission;
+mod review_submitting;
 mod review_thread;
 mod revision_check;
 mod search_issue;
