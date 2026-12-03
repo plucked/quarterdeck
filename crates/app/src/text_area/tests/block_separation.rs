@@ -139,6 +139,63 @@ fn removing_mid_block_adds_one_blank_line(cx: &mut TestAppContext) {
     }
 }
 
+/// List and heading buttons on a quoted row write their marker after the row's quote markers,
+/// so the row stays in its quote; pressing again takes only that marker away. The quoted line
+/// below a new item gets a blank quoted line before it, as an unquoted one would.
+#[gpui::test]
+fn block_markers_go_after_quote_markers(cx: &mut TestAppContext) {
+    let (editor, visual) = composer(cx);
+    for (marked, format, applied, removed) in [
+        (
+            "> a\n> |b\n> c",
+            MarkdownFormat::Numbered,
+            "> a\n> 1. b\n>\n> c",
+            "> a\n> b\n>\n> c",
+        ),
+        (
+            "> a\n> |b\n> c",
+            MarkdownFormat::Bullets,
+            "> a\n> - b\n>\n> c",
+            "> a\n> b\n>\n> c",
+        ),
+        (
+            "> a\n> |b\n> c",
+            MarkdownFormat::Checklist,
+            "> a\n> - [ ] b\n>\n> c",
+            "> a\n> b\n>\n> c",
+        ),
+        (
+            "> > a\n> > |b",
+            MarkdownFormat::Bullets,
+            "> > a\n> > - b",
+            "> > a\n> > b",
+        ),
+        (
+            "> a\n> |b",
+            MarkdownFormat::Heading,
+            "> a\n> ### b",
+            "> a\n> b",
+        ),
+        // Quote on a list row quotes the whole row, marker and all.
+        ("- |b", MarkdownFormat::Quote, "> - b", "- b"),
+    ] {
+        assert_eq!(
+            press(&editor, visual, marked, format),
+            applied,
+            "{marked:?}"
+        );
+        editor.update(visual, |area, cx| {
+            assert!(area.rich_format_active(format), "{marked:?}");
+            assert_eq!(
+                area.text()[area.cursor_offset()..].chars().next(),
+                Some('b')
+            );
+            format.apply(area, cx);
+            assert_eq!(area.text(), removed, "{marked:?}");
+        });
+    }
+}
+
 /// An empty list item under a paragraph would read as a setext underline (`- `) or as text
 /// (`1. `) until something is typed: it starts after a blank line. A checklist item is read
 /// as an item already and needs none.

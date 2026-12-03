@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use gpui::Context;
-use qd_markdown::BlockFormat;
+use qd_markdown::{BlockFormat, RichDocument};
 
 use super::TextArea;
 use super::block_edit::{BlockChange, BlockEdit};
@@ -38,6 +38,23 @@ fn is_list(format: MarkdownFormat) -> bool {
         format,
         MarkdownFormat::Bullets | MarkdownFormat::Numbered | MarkdownFormat::Checklist
     )
+}
+
+/// Where `format`'s prefix goes on a row that has none of its kind: a quote marker at the
+/// row's start, quoting the whole row with its markers; a list marker after the row's quote
+/// markers, so the new item stays in its quote; a heading after every block marker on the
+/// row, so it stays in its quote and item.
+fn prefix_insertion(rich: &RichDocument, row: usize, format: MarkdownFormat) -> usize {
+    match format {
+        MarkdownFormat::Quote => row,
+        MarkdownFormat::Heading => rich.blocks.content_start(row),
+        _ => rich
+            .blocks
+            .quote_markers(row)
+            .map(|marker| marker.end)
+            .max()
+            .unwrap_or(row),
+    }
 }
 
 /// Source lines touched by the selection. A selection ending at column zero skips the following row.
@@ -173,7 +190,11 @@ impl TextArea {
                 } else {
                     None
                 };
-                Some((marker.unwrap_or(row..row), format.block_prefix(index + 1)?))
+                let insertion = prefix_insertion(rich, row, format);
+                Some((
+                    marker.unwrap_or(insertion..insertion),
+                    format.block_prefix(index + 1)?,
+                ))
             })
             .collect::<Vec<_>>();
         let change = if remove {
