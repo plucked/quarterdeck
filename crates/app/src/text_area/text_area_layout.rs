@@ -71,7 +71,8 @@ impl TextAreaLayout {
     }
 
     /// The rectangles that cover bytes `range`, one per visual row, inside
-    /// a text area of `width`, from the text's top left.
+    /// a text area of `width`, from the text's top left. The last row's starts at its line's
+    /// indent, so a selection ending on an indented line leaves the lead before it unselected.
     pub fn selection_rects(&self, range: &Range<usize>, width: Pixels) -> Vec<Bounds<Pixels>> {
         let start = self.position_for_offset(range.start);
         let end = self.position_for_offset(range.end);
@@ -86,8 +87,13 @@ impl TextAreaLayout {
                 point(width, end.y),
             ));
         }
+        let end_indent = self
+            .indents
+            .get(self.line_of(range.end))
+            .copied()
+            .unwrap_or_default();
         rects.push(Bounds::from_corners(
-            point(px(0.), end.y),
+            point(end_indent, end.y),
             point(end.x, end.y + height),
         ));
         rects

@@ -63,6 +63,22 @@ fn lazy_line_in_a_list_item_is_indented(cx: &mut TestAppContext) {
     });
 }
 
+/// A selection ending at the start of a lazy line highlights from the line's indent, leaving
+/// its lead (the quote bar's room) unselected.
+#[gpui::test]
+fn selection_ending_on_a_lazy_line_skips_its_lead(cx: &mut TestAppContext) {
+    let (editor, visual) = composer(cx);
+    show(&editor, visual, "> quote\nreply", 0);
+    editor.update(visual, |area, _| {
+        let layout = area.last_layout.as_ref().expect("painted");
+        let reply = "│ quote\n".len();
+        let rects = layout.selection_rects(&("│ ".len()..reply), px(400.));
+        let last = rects.last().expect("a rectangle per row");
+        assert_eq!(last.origin.x, layout.indents[1]);
+        assert!(layout.indents[1] > px(0.));
+    });
+}
+
 /// Caret movement, selection, typing and deleting around a lazy line reach the same source
 /// bytes as before the decoration.
 #[gpui::test]
