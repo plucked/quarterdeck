@@ -18,6 +18,7 @@ use super::hidden_branches::without_hidden_branches;
 use super::layer_opening::OpeningLayer;
 use super::open_target::OpenTarget;
 use super::others_tab::OthersTab;
+use super::pin_storage::PinStorage;
 use super::pinned_read_state::PinnedReadState;
 use super::pull_request_opening::OpeningPullRequest;
 use super::queue_lists::QueueLists;
@@ -75,18 +76,26 @@ struct SavedQueueState {
     folded_groups: FoldedGroups,
     others_filters: Vec<RepositoryOthersFilter>,
     pins: Vec<PinnedPullRequest>,
+    /// Whether the pins read, so they may be written this session.
+    pin_storage: PinStorage,
 }
 
 impl SavedQueueState {
     /// Reads it on the main thread: a few small local rows, read at startup only.
     fn read(cx: &App) -> Self {
         let recorder = cx.global::<UiStateRecorder>();
+        // Pins that do not read leave pinning off rather than be overwritten by the next pin.
+        let (pins, pin_storage) = match recorder.saved_pinned_pull_requests() {
+            Ok(pins) => (pins, PinStorage::Writable),
+            Err(_) => (Vec::new(), PinStorage::SavedPinsUnreadable),
+        };
         Self {
             sidebar_width: recorder.saved_panel_widths().unwrap_or_default().sidebar,
             view_state: recorder.saved_review_queue_view_state().unwrap_or_default(),
             folded_groups: recorder.saved_folded_groups(),
             others_filters: recorder.saved_others_filters(),
-            pins: recorder.saved_pinned_pull_requests(),
+            pins,
+            pin_storage,
         }
     }
 }
@@ -154,6 +163,8 @@ pub struct ReviewQueue {
     pub(super) opened_write_task: Option<Task<()>>,
     /// The last write of the pinned rows to the cache (each waits for the one before).
     pub(super) pinned_write_task: Option<Task<()>>,
+    /// Whether the saved pins read at launch, so pins may change and be saved.
+    pub(super) pin_storage: PinStorage,
     /// The read of the pins no list holds, after a refresh: its task, the
     /// pins it awaits, the pins GitHub did not find.
     pub(super) pinned_read: PinnedReadState,
@@ -282,6 +293,7 @@ impl ReviewQueue {
             opened_row_clicks: 0,
             opened_write_task: None,
             pinned_write_task: None,
+            pin_storage: saved.pin_storage,
             pinned_read: PinnedReadState::default(),
             pin_notice: None,
             collapsed: CollapsedGroups::from_saved(saved.folded_groups),

@@ -75,6 +75,7 @@
 //! - `opened_group_actions.rs`: the Opened group's actions: selecting (and re-reading) one, removing one, reconciling after a refresh, saving the list.
 //! - `opened_reread.rs`: `OpenedReread`, whether picking an opened pull request reads it again from GitHub.
 //! - `pinned_pull_requests.rs`: the rules of the Pinned list (pin order, each once, at most 20, placeholders, a list's copy taken).
+//! - `pin_storage.rs`: `PinStorage`, whether the pins may change and be saved this session (not when the saved pins did not read).
 //! - `pin_toggle.rs`: `PinToggle`, what pinning or unpinning does (pin, unpin, refused at the cap of 20).
 //! - `pin_placeholder.rs`: `pin_placeholder`, the stand-in for a pin whose cached row is gone.
 //! - `pinned_reread.rs`: `PinnedReread`, which pins a refresh reads again (in no list, not merged; nothing while throttled).
@@ -121,6 +122,7 @@ mod others_tab_actions;
 mod panel_toggle;
 mod pin_button;
 mod pin_placeholder;
+mod pin_storage;
 mod pin_toggle;
 mod pinned_actions;
 mod pinned_pull_request_source;

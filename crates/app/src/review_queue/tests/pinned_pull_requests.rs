@@ -7,8 +7,8 @@ use qd_github::{PullRequest, PullRequestState};
 
 use super::queue_window::{
     QueueSetup, cached_pinned, click, mine, opened_before, opened_ids, pinned_ids, pull_request,
-    queue_window_from, refresh_with, saved_pins, selection, shown_numbers, tab_counts,
-    third_gadget,
+    queue_window_from, refresh_with, saved_pin_rows, saved_pins, selection, shown_numbers,
+    tab_counts, third_gadget,
 };
 use crate::review_queue::pin_toggle::MAX_PINNED;
 use crate::review_queue::queue_row::QueueRow;
@@ -376,4 +376,48 @@ fn a_pin_past_the_cap_is_refused(cx: &mut TestAppContext) {
         notice.as_deref(),
         Some("20 pull requests are pinned: unpin one first")
     );
+}
+
+/// Saved pins that do not read at launch leave pinning off for the
+/// session: `p` and a row's pin are refused with a status line, and
+/// nothing overwrites the saved pins or the cached pinned rows, so a later
+/// launch can still read them.
+#[gpui::test]
+fn unreadable_saved_pins_turn_pinning_off(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let (queue, cache, mut visual) = queue_window_from(
+        cx,
+        directory.path(),
+        &QueueSetup {
+            authored: &mine(),
+            pinned: &[third_gadget()],
+            has_damaged_pin: true,
+            ..QueueSetup::default()
+        },
+    );
+    assert_eq!(pinned_ids(&queue, &mut visual), Vec::<u64>::new());
+
+    // `p` on the selected #1, then #2's pin: both refused, with the reason.
+    visual.simulate_keystrokes("p");
+    visual.run_until_parked();
+    click(&mut visual, "queue-pin-2");
+    let notice = queue.read_with(&visual, |queue, _| {
+        queue.pin_notice().map(ToString::to_string)
+    });
+    assert_eq!(
+        notice.as_deref(),
+        Some("The saved pins could not be read: pinning is off until the next launch")
+    );
+    assert_eq!(pinned_ids(&queue, &mut visual), Vec::<u64>::new());
+
+    // A merge here finds no pin to save either; nothing was written.
+    queue.update(&mut visual, |queue, cx| {
+        queue.on_pull_request_finished(1, PullRequestState::Merged, "2026-12-01T10:00:00Z", cx);
+    });
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    visual.run_until_parked();
+    assert_eq!(saved_pin_rows(&directory.path().join("cache")), 2);
+    assert_eq!(cached_pinned(&cache), [9]);
 }

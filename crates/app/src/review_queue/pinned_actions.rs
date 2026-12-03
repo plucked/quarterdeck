@@ -6,6 +6,7 @@ use qd_github::{PullRequest, RepoRef};
 
 use super::ReviewQueue;
 use super::listed_copy::listed_copy;
+use super::pin_storage::PinStorage;
 use super::pin_toggle::PinToggle;
 use super::read_pinned::{PinnedReading, read_pinned};
 use super::restore_phase::RestorePhase;
@@ -66,8 +67,18 @@ impl ReviewQueue {
     /// [`PinToggle::decide`] says; at the cap nothing changes and the
     /// sidebar says to unpin one first. A pinned opened pull request leaves
     /// the Opened group (the Pinned tab shows it). The selection stays as
-    /// it is, also when it is the one unpinned. Saved.
+    /// it is, also when it is the one unpinned. Saved. Nothing changes
+    /// when the saved pins could not be read at launch (the sidebar says so).
     fn toggle_pin_of(&mut self, pull_request: &PullRequest, cx: &mut Context<Self>) {
+        // Saved pins that did not read are never overwritten: pinning is off this session.
+        match self.pin_storage {
+            PinStorage::Writable => {}
+            PinStorage::SavedPinsUnreadable => {
+                self.pin_notice = Some(PinStorage::refusal_text().into());
+                cx.notify();
+                return;
+            }
+        }
         // The pins live in `fetched` and `lists` alike (no rule or filter narrows them).
         match self.fetched.toggle_pin(pull_request) {
             PinToggle::RefusedAtCap => {
@@ -111,7 +122,13 @@ impl ReviewQueue {
     /// the pinned pull requests' rows as the cache's `pinned` list (which
     /// keeps them from expiring; placeholders are not written), each cache
     /// write after the one before, so the last list written is the newest.
+    /// Nothing is written when the saved pins could not be read at launch.
     pub(super) fn save_pinned(&mut self, cx: &mut Context<Self>) {
+        // Saved pins that did not read are left for a later launch: a write would replace them.
+        match self.pin_storage {
+            PinStorage::Writable => {}
+            PinStorage::SavedPinsUnreadable => return,
+        }
         UiStateRecorder::record_pinned_pull_requests(cx, self.fetched.pins());
         let previous = self.pinned_write_task.take();
         let cache = self.services.cache.clone();

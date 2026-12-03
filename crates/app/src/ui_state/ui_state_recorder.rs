@@ -215,15 +215,16 @@ impl UiStateRecorder {
         Self::record(cx, |pending| pending.hidden_branch_rules = Some(rules));
     }
 
-    /// The pinned pull requests, in pin order; none when there are none or
-    /// they no longer read. Reads on the main thread at startup only.
-    pub fn saved_pinned_pull_requests(&self) -> Vec<PinnedPullRequest> {
+    /// The pinned pull requests, in pin order; an error (also reported on
+    /// stderr) when they no longer read, which the queue tells apart from
+    /// none: the pins are user data, and saving replaces them all. Reads on
+    /// the main thread at startup only.
+    pub fn saved_pinned_pull_requests(&self) -> anyhow::Result<Vec<PinnedPullRequest>> {
         self.store
             .lock()
             .pinned_pull_requests()
-            .unwrap_or_else(|error| {
-                report_unreadable::<()>("pinned pull requests", &error);
-                Vec::new()
+            .inspect_err(|error| {
+                report_unreadable::<()>("pinned pull requests", error);
             })
     }
 

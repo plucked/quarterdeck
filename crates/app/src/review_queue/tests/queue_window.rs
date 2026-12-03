@@ -113,6 +113,9 @@ pub(super) struct QueueSetup<'setup> {
     pub pinned: &'setup [PullRequest],
     /// Pinned after those, without a cached row (as after Clear cache).
     pub pins_without_rows: &'setup [PinnedPullRequest],
+    /// The saved pins hold a row that no longer reads (a negative id), so
+    /// reading them at launch fails.
+    pub has_damaged_pin: bool,
     /// The queue's view state saved before the launch.
     pub view: Option<ReviewQueueViewState>,
 }
@@ -147,6 +150,9 @@ pub(super) fn queue_window_from(
         if let Some(view) = &setup.view {
             store.put_review_queue_view_state(view).unwrap();
         }
+    }
+    if setup.has_damaged_pin {
+        damage_saved_pins(&database);
     }
     {
         let mut cache = cache.lock();
@@ -301,6 +307,7 @@ pub(super) fn saved_pins(visual: &mut VisualTestContext) -> Vec<u64> {
     visual.update(|_, app| {
         app.global::<UiStateRecorder>()
             .saved_pinned_pull_requests()
+            .unwrap()
             .iter()
             .map(|pin| pin.id)
             .collect()
@@ -343,4 +350,27 @@ pub(super) fn refresh_with(
         );
     });
     visual.run_until_parked();
+}
+
+/// Adds a saved pin that no longer reads (a negative id) to the database
+/// at `database`.
+fn damage_saved_pins(database: &std::path::Path) {
+    rusqlite::Connection::open(database)
+        .unwrap()
+        .execute(
+            "INSERT INTO pinned_pull_requests (pr_id, repo_owner, repo_name, number, position)
+             VALUES (-5, 'octo', 'gizmos', 5, 99)",
+            [],
+        )
+        .unwrap();
+}
+
+/// How many saved pins the database at `database` holds, readable or not.
+pub(super) fn saved_pin_rows(database: &std::path::Path) -> i64 {
+    rusqlite::Connection::open(database)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM pinned_pull_requests", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
 }
