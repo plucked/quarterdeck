@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 use crate::inline_mark::inline_mark;
-use crate::{InlineMark, InlineStyle, MarkdownFence, RichBlocks, StyledRun};
+use crate::{InlineMark, InlineStyle, MarkdownFence, RichBlocks, RowLead, StyledRun};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 /// An editable projection of Markdown. Unknown structures stay verbatim in the source and projection.
@@ -18,6 +18,8 @@ pub struct RichDocument {
     empty_fences: Vec<(usize, usize)>,
     /// Replaced glyphs such as checkboxes may represent more than one source byte.
     glyph_ends: Vec<(usize, usize)>,
+    /// Decorations of lazy continuation lines without markers, by displayed line start.
+    row_leads: Vec<RowLead>,
 }
 
 impl RichDocument {
@@ -109,7 +111,23 @@ impl RichDocument {
         };
         result.project_source(source, replacements);
         result.build_styled_runs(style_ranges);
+        result.row_leads = result
+            .blocks
+            .lazy_lines()
+            .iter()
+            .filter(|lazy| lazy.has_no_markers())
+            .map(|lazy| RowLead {
+                line_start: result.visible(lazy.row),
+                prefix: result.visible_range(&lazy.opening),
+            })
+            .collect();
         result
+    }
+
+    /// What to show before each lazy continuation line that carries no container marker, in
+    /// display order: the line lies inside a quote or list item although nothing on it says so.
+    pub fn row_leads(&self) -> &[RowLead] {
+        &self.row_leads
     }
 
     /// Copy the visible source in order, replacing delimiters with their displayed glyphs.
@@ -279,6 +297,42 @@ mod tests {
             let display = rich.visible(insertion);
             assert_eq!(rich.source(display, true), insertion);
             assert_eq!(rich.source(display, false), insertion);
+        }
+    }
+
+    /// A lazy line without markers gets its innermost block's displayed prefix as a lead; one
+    /// carrying some markers, and a written-out line, get none.
+    #[test]
+    fn lazy_lines_without_markers_get_their_block_prefix() {
+        let leads = |source: &str| {
+            let document = RichDocument::parse(source);
+            document
+                .row_leads()
+                .iter()
+                .map(|lead| {
+                    (
+                        document.text[lead.line_start..]
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .to_owned(),
+                        document.text[lead.prefix.clone()].to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let lead = |line: &str, prefix: &str| vec![(line.to_owned(), prefix.to_owned())];
+        assert_eq!(leads("> quote\nreply"), lead("reply", "│ "));
+        assert_eq!(leads("> > deep\nreply"), lead("reply", "│ │ "));
+        assert_eq!(leads("- item\nmore"), lead("more", "• "));
+        assert_eq!(leads("> - item\nmore"), lead("more", "│ • "));
+        assert_eq!(leads("1. **one**\nmore"), lead("more", "1. "));
+        for written in [
+            "> > deep\n> outer",
+            "> quote\n> written",
+            "- item\n  indented",
+        ] {
+            assert_eq!(leads(written), [], "{written:?}");
         }
     }
 

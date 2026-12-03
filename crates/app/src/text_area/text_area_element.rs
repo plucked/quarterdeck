@@ -1,7 +1,8 @@
 use gpui::{
     App, AvailableSpace, Bounds, ContentMask, ElementId, ElementInputHandler, Entity, Focusable,
-    GlobalElementId, Hsla, IntoElement, LayoutId, PaintQuad, Pixels, Point, SharedString, Size,
-    Style, TextAlign, TextRun, TextStyle, Window, fill, point, prelude::*, px, relative, size,
+    GlobalElementId, Hsla, IntoElement, LayoutId, PaintQuad, Pixels, Point, ShapedLine,
+    SharedString, Size, Style, TextAlign, TextRun, TextStyle, Window, fill, point, prelude::*, px,
+    relative, size, transparent_black,
 };
 
 use super::rich_line_runs::rich_line_runs;
@@ -14,6 +15,8 @@ use qd_markdown::RichDocument;
 const CARET_WIDTH: f32 = 1.5;
 /// Width used to measure before the real width is known.
 const FALLBACK_WIDTH: f32 = 400.;
+/// The glyph Rich text shows for a quote marker.
+const QUOTE_BAR: char = '│';
 
 /// The element of a [`TextArea`]: as tall as its wrapped text, painting the
 /// selection, the text and the caret, and taking the system's text input
@@ -174,9 +177,20 @@ impl Element for TextAreaElement {
                 window.paint_quad(quad);
             }
             let layout = &prepaint.layout;
-            for (line, top) in layout.lines.iter().zip(&layout.tops) {
+            for (index, lead) in &layout.leads {
+                let top = layout.tops.get(*index).copied().unwrap_or_default();
+                lead.paint(
+                    point(prepaint.origin.x, prepaint.origin.y + top),
+                    layout.line_height,
+                    window,
+                    cx,
+                )
+                .ok();
+            }
+            for ((line, top), indent) in layout.lines.iter().zip(&layout.tops).zip(&layout.indents)
+            {
                 line.paint(
-                    point(prepaint.origin.x, prepaint.origin.y + *top),
+                    point(prepaint.origin.x + *indent, prepaint.origin.y + *top),
                     layout.line_height,
                     TextAlign::Left,
                     None,
@@ -191,16 +205,7 @@ impl Element for TextAreaElement {
         });
 
         // Keep this frame's layout for hit tests and the input method.
-        let layout = std::mem::replace(
-            &mut prepaint.layout,
-            TextAreaLayout {
-                lines: Vec::new(),
-                ranges: Vec::new(),
-                tops: Vec::new(),
-                line_height: px(0.),
-                height: px(0.),
-            },
-        );
+        let layout = std::mem::take(&mut prepaint.layout);
         self.area.update(cx, |area, _| {
             area.last_layout = Some(layout);
             area.last_bounds = Some(Bounds::new(prepaint.origin, bounds.size));
@@ -232,16 +237,23 @@ fn shape(
     let font_size = style.font_size.to_pixels(window.rem_size());
     let line_height = window.line_height();
     let mut layout = TextAreaLayout {
-        lines: Vec::new(),
-        ranges: Vec::new(),
-        tops: Vec::new(),
         line_height,
-        height: px(0.),
+        ..TextAreaLayout::default()
     };
 
     // One wrapped line per `\n`-separated line, stacked from the top.
+    let leads = rich.map_or(&[][..], RichDocument::row_leads);
     let mut start = 0;
     for line_text in text.split('\n') {
+        // A lazy line inside a quote or item is drawn after its block's prefix, and wraps
+        // in the room left beside it.
+        let lead = leads
+            .iter()
+            .find(|lead| lead.line_start == start)
+            .zip(rich)
+            .map(|(lead, rich)| shape_lead(&rich.text[lead.prefix.clone()], color, style, window));
+        let indent = lead.as_ref().map_or(px(0.), |lead| lead.width);
+        let line_width = width.map(|width| (width - indent).max(px(1.)));
         let run = TextRun {
             len: line_text.len(),
             font: style.font(),
@@ -260,7 +272,7 @@ fn shape(
                 SharedString::from(line_text.to_owned()),
                 font_size,
                 &runs,
-                width,
+                line_width,
                 None,
             )
             .ok()
@@ -268,6 +280,10 @@ fn shape(
         let Some(shaped) = shaped else {
             continue;
         };
+        if let Some(lead) = lead {
+            layout.leads.push((layout.lines.len(), lead));
+        }
+        layout.indents.push(indent);
         layout.tops.push(layout.height);
         layout.height += shaped.size(line_height).height;
         layout.ranges.push(start..start + line_text.len());
@@ -276,6 +292,33 @@ fn shape(
     }
     layout.height = layout.height.max(line_height);
     layout
+}
+
+/// Shapes a block prefix shown before a lazy line: its quote bars in the text color, every
+/// other glyph (a list marker, a number) invisible, so the line is indented like the block's
+/// content and shows the quote it is in.
+fn shape_lead(prefix: &str, color: Hsla, style: &TextStyle, window: &mut Window) -> ShapedLine {
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let runs = prefix
+        .chars()
+        .map(|character| TextRun {
+            len: character.len_utf8(),
+            font: style.font(),
+            color: match character {
+                QUOTE_BAR => color,
+                _ => transparent_black(),
+            },
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        })
+        .collect::<Vec<_>>();
+    window.text_system().shape_line(
+        SharedString::from(prefix.to_owned()),
+        font_size,
+        &runs,
+        None,
+    )
 }
 
 /// Shifts a single-line field just enough to reveal its caret inside the clipping bounds.

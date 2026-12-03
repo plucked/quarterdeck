@@ -67,6 +67,11 @@ impl RichBlocks {
             .map(|index| &self.lazy_lines[index])
     }
 
+    /// Every lazy continuation line, in source order.
+    pub fn lazy_lines(&self) -> &[LazyLine] {
+        &self.lazy_lines
+    }
+
     pub(crate) fn record_fence(&mut self, fence: MarkdownFence) {
         self.fences.push(fence);
     }

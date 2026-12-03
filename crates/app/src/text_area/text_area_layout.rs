@@ -1,16 +1,21 @@
 use std::ops::Range;
 
-use gpui::{Bounds, Pixels, Point, WrappedLine, point, px};
+use gpui::{Bounds, Pixels, Point, ShapedLine, WrappedLine, point, px};
 
 /// A text area's text as shaped for one width: one wrapped line per
-/// logical line (split at `\n`), with each line's byte range in the text
-/// and its top, so offsets and positions map both ways.
+/// logical line (split at `\n`), with each line's byte range in the text,
+/// its top and how far it is indented, so offsets and positions map both ways.
+#[derive(Default)]
 pub struct TextAreaLayout {
     pub lines: Vec<WrappedLine>,
     /// Byte range of each line in the text, without its `\n`.
     pub ranges: Vec<Range<usize>>,
     /// Top of each line, from the text's top.
     pub tops: Vec<Pixels>,
+    /// How far each line starts from the left: the width of its lead, else zero.
+    pub indents: Vec<Pixels>,
+    /// Row decorations drawn in a line's indent (a lazy line's quote bars), by line index.
+    pub leads: Vec<(usize, ShapedLine)>,
     pub line_height: Pixels,
     pub height: Pixels,
 }
@@ -27,10 +32,11 @@ impl TextAreaLayout {
     /// Where byte `offset` is drawn, from the text's top left.
     pub fn position_for_offset(&self, offset: usize) -> Point<Pixels> {
         let index = self.line_of(offset);
-        let (Some(line), Some(range), Some(top)) = (
+        let (Some(line), Some(range), Some(top), Some(indent)) = (
             self.lines.get(index),
             self.ranges.get(index),
             self.tops.get(index),
+            self.indents.get(index),
         ) else {
             return point(px(0.), px(0.));
         };
@@ -38,7 +44,7 @@ impl TextAreaLayout {
         let position = line
             .position_for_index(within, self.line_height)
             .unwrap_or_else(|| point(line.width(), px(0.)));
-        point(position.x, *top + position.y)
+        point(*indent + position.x, *top + position.y)
     }
 
     /// The byte offset nearest `position` (from the text's top left).
@@ -53,7 +59,11 @@ impl TextAreaLayout {
             .unwrap_or(0)
             .min(last);
         let (line, range, top) = (&self.lines[index], &self.ranges[index], self.tops[index]);
-        let local = point(position.x.max(px(0.)), (position.y - top).max(px(0.)));
+        let indent = self.indents.get(index).copied().unwrap_or_default();
+        let local = point(
+            (position.x - indent).max(px(0.)),
+            (position.y - top).max(px(0.)),
+        );
         let within = match line.closest_index_for_position(local, self.line_height) {
             Ok(within) | Err(within) => within,
         };

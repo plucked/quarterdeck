@@ -9,6 +9,7 @@
 //! - `block_containers.rs`: the quotes and list items of a document, and the lines inside them
 //!   that lack their markers (lazy continuations).
 //! - `lazy_line.rs`: `LazyLine`, a lazy continuation line and the markers it carries.
+//! - `row_lead.rs`: `RowLead`, the block prefix the rich surface shows before a lazy line.
 //! - `fence_delimiters.rs`: emits matching fences when a code payload changes.
 //! - `markdown_fence.rs`: delimited code and suggestion payloads.
 //! - `block_format.rs`: editable Markdown block prefix kinds.
@@ -51,6 +52,7 @@ mod markdown_list;
 mod markdown_table;
 mod rich_blocks;
 mod rich_document;
+mod row_lead;
 mod styled_run;
 mod task_state;
 
@@ -72,5 +74,6 @@ pub use markdown_list::MarkdownList;
 pub use markdown_table::MarkdownTable;
 pub use rich_blocks::RichBlocks;
 pub use rich_document::RichDocument;
+pub use row_lead::RowLead;
 pub use styled_run::StyledRun;
 pub use task_state::TaskState;

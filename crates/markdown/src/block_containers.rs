@@ -25,6 +25,8 @@ enum ContainerKind {
 /// A quote or list item the parser opened, with its source range.
 struct BlockContainer {
     range: Range<usize>,
+    /// Where its content starts on its first row: after `> ` or the item's marker and padding.
+    content_start: usize,
     kind: ContainerKind,
 }
 
@@ -39,15 +41,25 @@ pub(crate) struct BlockContainers {
 impl BlockContainers {
     /// Records a quote or list item that `event` opens; other events are ignored.
     pub(crate) fn record(&mut self, event: &Event<'_>, outer: &Range<usize>, source: &str) {
-        let kind = match event {
-            Event::Start(Tag::BlockQuote(_)) => ContainerKind::Quote,
-            Event::Start(Tag::Item) => ContainerKind::Item {
-                content_column: item_content_column(source, outer.start),
-            },
+        let (kind, content_start) = match event {
+            Event::Start(Tag::BlockQuote(_)) => (
+                ContainerKind::Quote,
+                quote_content_start(source, outer.start),
+            ),
+            Event::Start(Tag::Item) => {
+                let content = ItemContent::of(source, outer.start);
+                (
+                    ContainerKind::Item {
+                        content_column: content.column,
+                    },
+                    content.start,
+                )
+            }
             _ => return,
         };
         self.containers.push(BlockContainer {
             range: outer.clone(),
+            content_start,
             kind,
         });
     }
@@ -78,11 +90,20 @@ impl BlockContainers {
                     .containers
                     .iter()
                     .filter(|container| container.range.start < row && row < container.range.end)
-                    .map(|container| container.kind);
-                let markers = carried_markers(&source[row..line_end], around)?;
+                    .collect::<Vec<_>>();
+                let markers = carried_markers(
+                    &source[row..line_end],
+                    around.iter().map(|container| container.kind),
+                )?;
+                // The innermost block's first row, up to its content, shows where the line sits.
+                let innermost = around.last()?;
+                let opening_row = source[..innermost.range.start]
+                    .rfind('\n')
+                    .map_or(0, |newline| newline + 1);
                 Some(LazyLine {
                     row,
                     markers_end: row + markers,
+                    opening: opening_row..innermost.content_start,
                 })
             })
             .collect()
@@ -158,27 +179,47 @@ impl LineCursor {
     }
 }
 
-/// The column where a list item's content starts, counted from the start of its row: the
-/// marker, then one to four spaces (one when more, or none, follow).
-fn item_content_column(source: &str, marker_start: usize) -> usize {
-    let row = source[..marker_start]
-        .rfind('\n')
-        .map_or(0, |newline| newline + 1);
-    let raw = &source[marker_start..];
-    let digits = raw.bytes().take_while(u8::is_ascii_digit).count();
-    let marker = match digits {
-        0 => 1,
-        _ => digits + 1,
-    };
-    let padding = raw[marker..]
-        .bytes()
-        .take_while(|byte| *byte == b' ')
-        .count();
-    let padding = match padding {
-        1..=MAX_ITEM_PADDING => padding,
-        _ => 1,
-    };
-    column_after(&source[row..marker_start]) + marker + padding
+/// Where a quote's content starts: after its `>` and the optional space that follows it.
+fn quote_content_start(source: &str, quote_start: usize) -> usize {
+    let marker = source[quote_start..]
+        .find('>')
+        .map_or(quote_start, |offset| quote_start + offset + 1);
+    marker + usize::from(source[marker..].starts_with([' ', '\t']))
+}
+
+/// Where a list item's content starts: the marker, then one to four spaces (one when more,
+/// or none, follow).
+struct ItemContent {
+    /// The column, counted from the start of the item's row, tabs expanded.
+    column: usize,
+    /// The source offset on the item's row (its end when the row has no content).
+    start: usize,
+}
+
+impl ItemContent {
+    fn of(source: &str, marker_start: usize) -> Self {
+        let row = source[..marker_start]
+            .rfind('\n')
+            .map_or(0, |newline| newline + 1);
+        let raw = &source[marker_start..];
+        let digits = raw.bytes().take_while(u8::is_ascii_digit).count();
+        let marker = match digits {
+            0 => 1,
+            _ => digits + 1,
+        };
+        let spaces = raw[marker..]
+            .bytes()
+            .take_while(|byte| *byte == b' ')
+            .count();
+        let padding = match spaces {
+            1..=MAX_ITEM_PADDING => spaces,
+            _ => 1,
+        };
+        Self {
+            column: column_after(&source[row..marker_start]) + marker + padding,
+            start: marker_start + marker + padding.min(spaces),
+        }
+    }
 }
 
 /// The column a line's text reaches after `prefix`, tabs expanded to their stops.
