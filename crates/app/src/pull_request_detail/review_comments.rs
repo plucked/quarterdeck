@@ -11,7 +11,7 @@ use qd_markdown::MarkdownDocument;
 
 use super::comment_card::CommentCard;
 use super::comment_scope::CommentScope;
-use super::file_comment_lines::FileCommentLines;
+use super::file_comment_lines::{FileCommentLines, LinkedCommit};
 use super::file_comment_links::FileCommentLinks;
 use super::loaded_file::LoadedFile;
 use super::patch_coverage::PatchCoverage;
@@ -38,6 +38,11 @@ pub struct ReviewComments {
     /// thread id, read back from the link leading its first comment
     /// (`refresh_file_comments`); file conversations without one are absent.
     file_comments: HashMap<String, FileCommentLines>,
+    /// The file conversations whose card leaves the link line out of the
+    /// shown body: a link to the shown head whose lines the diff shows or
+    /// can reveal, so the card sits at them or Show in file takes it there.
+    /// Any other link stays in the body, as the only way to see its lines.
+    hidden_links: HashSet<String>,
 }
 
 impl ReviewComments {
@@ -113,28 +118,42 @@ impl ReviewComments {
         files: &[LoadedFile],
     ) {
         let threads = self.github.as_ref().map_or(&[][..], |state| &state.threads);
-        self.file_comments = links.map_or_else(HashMap::new, |links| {
-            // Only conversations on a whole file link lines; their files'
-            // previous names are looked up by name, the map built once.
-            let mut file_threads = threads
-                .iter()
-                .filter(|thread| thread.subject_type == ThreadSubjectType::File)
-                .peekable();
-            if file_threads.peek().is_none() {
-                return HashMap::new();
+        self.file_comments.clear();
+        self.hidden_links.clear();
+        let Some(links) = links else {
+            return;
+        };
+        // Only conversations on a whole file link lines; their files are
+        // looked up by name, the map built once.
+        let mut file_threads = threads
+            .iter()
+            .filter(|thread| thread.subject_type == ThreadSubjectType::File)
+            .peekable();
+        if file_threads.peek().is_none() {
+            return;
+        }
+        let files_by_name: HashMap<&str, &LoadedFile> = files
+            .iter()
+            .map(|loaded| (loaded.filename(), loaded))
+            .collect();
+        for thread in file_threads {
+            let loaded = files_by_name.get(thread.path.as_str()).copied();
+            let previous_name = loaded.and_then(|loaded| loaded.file.previous_filename.as_deref());
+            let Some(linked) = links.lines_of(thread, previous_name) else {
+                continue;
+            };
+            // The link line goes only where the card can stand at its lines.
+            let can_stand_at_lines = match linked.commit {
+                LinkedCommit::ShownHead => {
+                    loaded.is_some_and(|loaded| loaded.has_new_line(linked.last))
+                }
+                LinkedCommit::Other => false,
+            };
+            if can_stand_at_lines {
+                self.hidden_links.insert(thread.id.clone());
             }
-            let previous_names: HashMap<&str, Option<&str>> = files
-                .iter()
-                .map(|loaded| (loaded.filename(), loaded.file.previous_filename.as_deref()))
-                .collect();
-            file_threads
-                .filter_map(|thread| {
-                    let previous_name = previous_names.get(thread.path.as_str()).copied().flatten();
-                    let linked = links.lines_of(thread, previous_name)?;
-                    Some((thread.id.clone(), linked))
-                })
-                .collect()
-        });
+            self.file_comments.insert(thread.id.clone(), linked);
+        }
     }
 
     /// Where a GitHub conversation's card sits, and the first line of its
@@ -217,7 +236,8 @@ impl ReviewComments {
     /// Parses every comment body not parsed yet (or changed since), and
     /// forgets the documents of comments that are gone. The link leading a
     /// file comment's first comment, and the blank line after it, are left
-    /// out: the card names the lines instead.
+    /// out where the card stands at the head lines it names (`hidden_links`):
+    /// the card names the lines instead.
     pub fn refresh_documents(&mut self) {
         let mut bodies: Vec<(String, &str)> = self
             .notes
@@ -226,11 +246,11 @@ impl ReviewComments {
             .collect();
         if let Some(state) = &self.github {
             for thread in &state.threads {
-                let is_linked = self.file_comments.contains_key(&thread.id);
+                let hides_link = self.hidden_links.contains(&thread.id);
                 for (index, comment) in thread.comments.iter().enumerate() {
                     bodies.push((
                         comment.id.clone(),
-                        shown_body(comment, is_linked && index == 0),
+                        shown_body(comment, hides_link && index == 0),
                     ));
                 }
             }
@@ -255,10 +275,10 @@ impl ReviewComments {
 }
 
 /// What of `comment`'s body shows: all of it, or, for the first comment of
-/// a file comment whose lines are read from its link (`is_linked_first`),
-/// the text after the link and the blank line.
-fn shown_body(comment: &ThreadComment, is_linked_first: bool) -> &str {
-    if is_linked_first && let Some((_, text)) = BlobPermalink::read_comment_body(&comment.body) {
+/// a file comment whose card stands at the lines its link names
+/// (`hides_link`), the text after the link and the blank line.
+fn shown_body(comment: &ThreadComment, hides_link: bool) -> &str {
+    if hides_link && let Some((_, text)) = BlobPermalink::read_comment_body(&comment.body) {
         return text;
     }
     &comment.body
@@ -394,10 +414,12 @@ mod tests {
     }
 
     /// File comments read back: one linking the head's lines sits under the
-    /// last of them on the new side; one linking any other commit (the base
+    /// last of them on the new side, the link line gone from its shown body
+    /// (the stored body keeps it); one linking any other commit (the base
     /// under the name before a rename, an earlier head) under the file
-    /// header; the link line goes from the shown body (the stored body keeps
-    /// it), and a body without a link shows whole.
+    /// header, labelled as another commit's lines, its link shown; one
+    /// linking head lines of a file not loaded keeps its link too; a body
+    /// without a link shows whole.
     #[test]
     fn file_comments_sit_under_the_lines_they_link() {
         use qd_diff::DiffOptions;
@@ -433,6 +455,7 @@ mod tests {
                     file_thread("base", "src/new.rs", &link(BASE, "src/old.rs", "L98")),
                     file_thread("other", "src/new.rs", &link(OTHER, "src/new.rs", "L7-L9")),
                     file_thread("plain", "src/new.rs", "About the whole file."),
+                    file_thread("unloaded", "src/gone.rs", &link(HEAD, "src/gone.rs", "L3")),
                 ],
             }),
             ..ReviewComments::default()
@@ -458,19 +481,27 @@ mod tests {
                 (None, None),
                 (None, None),
                 (None, None),
+                (Some((LineSide::New, 3)), None),
             ]
         );
         assert_eq!(
             comments
                 .file_comment_lines("other")
                 .map(FileCommentLines::label),
-            Some("Lines 7–9".to_owned())
+            Some("Lines 7–9 at another commit".to_owned())
         );
         assert_eq!(comments.file_comment_lines("plain"), None);
         let shown = |id: &str| comments.documents.get(id).map(|(body, _)| body.clone());
         assert_eq!(shown("C_head").as_deref(), Some("Why?"));
-        assert_eq!(shown("C_other").as_deref(), Some("Why?"));
         assert_eq!(shown("C_plain").as_deref(), Some("About the whole file."));
+        // A link to another commit, or to head lines no loaded file can show, stays in the body.
+        for (id, link) in [
+            ("C_base", link(BASE, "src/old.rs", "L98")),
+            ("C_other", link(OTHER, "src/new.rs", "L7-L9")),
+            ("C_unloaded", link(HEAD, "src/gone.rs", "L3")),
+        ] {
+            assert_eq!(shown(id), Some(link), "{id}");
+        }
         let stored = &comments.github.as_ref().unwrap().threads[0].comments[0].body;
         assert!(stored.starts_with("https://github.com/octo/widgets/blob/"));
 

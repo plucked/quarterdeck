@@ -187,6 +187,22 @@ impl LoadedFile {
         &self.file.filename
     }
 
+    /// Whether the head has new-side line `number` where this diff can show
+    /// it: shown already, or hidden in a gap (Show in file reveals it).
+    pub fn has_new_line(&self, number: u32) -> bool {
+        let is_shown = self
+            .diff
+            .hunks()
+            .iter()
+            .flat_map(|hunk| &hunk.lines)
+            .any(|line| line.new_number == Some(number));
+        is_shown
+            || self
+                .gaps
+                .iter()
+                .any(|gap| number >= gap.new_start && gap.new_end.is_none_or(|end| number < end))
+    }
+
     /// The new-side number of the unchanged line at `old_number`: a context
     /// line the diff shows (the patch's or revealed), or a line a gap hides
     /// (nothing changes in a gap, so its old numbers are its new ones

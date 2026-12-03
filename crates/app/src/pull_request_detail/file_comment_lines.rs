@@ -38,9 +38,14 @@ impl FileCommentLines {
         (self.first < self.last).then_some(self.first)
     }
 
-    /// `Lines 100–110`, as the card says.
+    /// `Lines 100–110` for the shown head, `Lines 7–9 at another commit`
+    /// for any other commit, as the card says.
     pub fn label(self) -> String {
-        lines_label(LineSide::New, self.last, self.start_line())
+        let lines = lines_label(LineSide::New, self.last, self.start_line());
+        match self.commit {
+            LinkedCommit::ShownHead => lines,
+            LinkedCommit::Other => format!("{lines} at another commit"),
+        }
     }
 }
 
@@ -69,6 +74,6 @@ mod tests {
         assert_eq!(one.label(), "Line 98");
         let other = lines(7, 9, LinkedCommit::Other);
         assert_eq!(other.anchor(), None);
-        assert_eq!(other.label(), "Lines 7–9");
+        assert_eq!(other.label(), "Lines 7–9 at another commit");
     }
 }

@@ -89,7 +89,7 @@ mod tests {
     }
 
     /// A file conversation is marked as one wherever it sits, with the
-    /// lines its link names, anchored or not.
+    /// lines its link names, anchored or not (another commit's said so).
     #[test]
     fn a_file_conversation_says_its_linked_lines() {
         let file = thread(ThreadSubjectType::File, Some(1), false);
@@ -112,7 +112,7 @@ mod tests {
                 Some(lines(LinkedCommit::Other)),
                 CardPlace::UnderHeader
             ),
-            ThreadLabel::FileComment(Some("Lines 100–110".into()))
+            ThreadLabel::FileComment(Some("Lines 100–110 at another commit".into()))
         );
         assert_eq!(
             ThreadLabel::decide(&file, None, CardPlace::UnderHeader),
