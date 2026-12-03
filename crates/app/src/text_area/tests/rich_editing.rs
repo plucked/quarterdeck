@@ -2,7 +2,7 @@ use gpui::{
     ClipboardItem, Context, Entity, Modifiers, Render, Subscription, TestAppContext, Window, div,
     prelude::*, px,
 };
-use qd_markdown::{InlineStyle, MarkdownDocument};
+use qd_markdown::{InlineStyle, MarkdownDocument, SingleNewline};
 
 use super::super::comment_history::EditSource;
 use super::super::markdown_format::MarkdownFormat;
@@ -448,7 +448,7 @@ fn link_edit_and_source_roundtrip(cx: &mut TestAppContext) {
         assert_eq!(area.text(), raw);
         assert_eq!(
             area.markdown.preview.as_deref(),
-            Some(&MarkdownDocument::parse(raw))
+            Some(&MarkdownDocument::parse(raw, SingleNewline::LineBreak))
         );
     });
 }

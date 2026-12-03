@@ -7,7 +7,7 @@ use qd_github::{
     BlobPermalink, LineSide, PullRequestReviewState, ReviewEvent, ReviewThread, ThreadComment,
     ThreadSubjectType,
 };
-use qd_markdown::MarkdownDocument;
+use qd_markdown::{MarkdownDocument, SingleNewline};
 
 use super::comment_card::CommentCard;
 use super::comment_scope::CommentScope;
@@ -259,7 +259,9 @@ impl ReviewComments {
         for (key, body) in bodies {
             let document = match self.documents.remove(&key) {
                 Some((parsed_body, document)) if parsed_body == body => document,
-                Some(_) | None => Arc::new(MarkdownDocument::parse(body)),
+                // GitHub shows its comments with each newline a line break; local notes are
+                // written in the same editor and read the same way.
+                Some(_) | None => Arc::new(MarkdownDocument::parse(body, SingleNewline::LineBreak)),
             };
             documents.insert(key, (body.to_owned(), document));
         }
@@ -512,6 +514,55 @@ mod tests {
                 .cards(CommentScope::GitHubAndLocal)
                 .iter()
                 .all(|card| card.anchor.is_none())
+        );
+    }
+
+    /// GitHub comments and local notes render as GitHub shows comments: each single newline
+    /// is a line break, in a paragraph and in a quote.
+    #[test]
+    fn comment_bodies_keep_their_line_breaks() {
+        use qd_cache::ReviewScope;
+        use qd_markdown::MarkdownBlock;
+
+        let mut comments = ReviewComments {
+            notes: vec![ReviewNote {
+                id: NoteId::generate(),
+                destination: NoteDestination::Local,
+                scope: ReviewScope::PullRequest(1),
+                path: "a.rs".into(),
+                head_sha: None,
+                base_sha: None,
+                excerpt: None,
+                anchor: NoteAnchor::Line {
+                    side: LineSide::New,
+                    line: 1,
+                    start_line: None,
+                },
+                body: "> a\n> b".into(),
+                created_at: 0,
+                updated_at: 0,
+            }],
+            github: Some(PullRequestReviewState {
+                pull_request_node_id: "PR".into(),
+                viewer_login: "reader".into(),
+                viewer_is_author: false,
+                pending_review_id: None,
+                pending_review_commit: None,
+                threads: vec![file_thread("lines", "a.rs", "a\nb")],
+            }),
+            ..ReviewComments::default()
+        };
+        comments.refresh_documents();
+        let note = comments.document(&note_key(comments.notes[0].id)).unwrap();
+        let [MarkdownBlock::BlockQuote(quoted)] = note.blocks() else {
+            panic!("{:?}", note.blocks());
+        };
+        assert!(
+            matches!(quoted.as_slice(), [MarkdownBlock::Paragraph(text)] if text.text() == "a\nb")
+        );
+        let comment = comments.document("C_lines").unwrap();
+        assert!(
+            matches!(comment.blocks(), [MarkdownBlock::Paragraph(text)] if text.text() == "a\nb")
         );
     }
 }

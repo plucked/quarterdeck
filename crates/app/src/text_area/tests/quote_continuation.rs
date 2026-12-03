@@ -1,5 +1,5 @@
 use gpui::{Context, Entity, TestAppContext, VisualTestContext};
-use qd_markdown::{MarkdownBlock, MarkdownDocument};
+use qd_markdown::{MarkdownBlock, MarkdownDocument, SingleNewline};
 
 use super::super::{TextArea, bind_text_area_keys};
 
@@ -47,7 +47,7 @@ fn reply_under_a_quote_stays_outside_it(cx: &mut TestAppContext) {
         assert_eq!(area.text(), text);
         assert_eq!(area.editing_text(), "│ nearest her\n\nNearest the Seedling?");
         // The Preview renders the source: a quote of one paragraph, then a separate paragraph.
-        let document = MarkdownDocument::parse(text);
+        let document = MarkdownDocument::parse(text, SingleNewline::LineBreak);
         let [MarkdownBlock::BlockQuote(quoted), MarkdownBlock::Paragraph(answer)] =
             document.blocks()
         else {

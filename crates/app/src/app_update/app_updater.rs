@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
-use qd_markdown::MarkdownDocument;
+use qd_markdown::{MarkdownDocument, SingleNewline};
 use qd_update::{
     AppVersion, ReleaseManifest, RunningBundle, UpdateFeed, update_download_directory,
 };
@@ -263,7 +263,10 @@ fn download_and_stage(
     let staged = bundle.stage_release(&zip, &release);
     std::fs::remove_file(&zip).ok();
     let staged = staged.map_err(|error| error.to_string())?;
-    let notes = Arc::new(MarkdownDocument::parse(&release.notes));
+    let notes = Arc::new(MarkdownDocument::parse(
+        &release.notes,
+        SingleNewline::Space,
+    ));
     Ok(ReadyUpdate {
         release,
         staged,

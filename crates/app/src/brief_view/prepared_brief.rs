@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use qd_markdown::MarkdownDocument;
+use qd_markdown::{MarkdownDocument, SingleNewline};
 use qd_studio::{BriefRecord, ShownPage, Studio};
 
 use super::diagram_geometry::DEFAULT_DIAGRAM_WIDTH;
@@ -51,7 +51,7 @@ impl PreparedBrief {
             });
         }
         Self {
-            lead: Arc::new(MarkdownDocument::parse(&studio.lead)),
+            lead: Arc::new(MarkdownDocument::parse(&studio.lead, SingleNewline::Space)),
             widgets,
             pages,
             record,

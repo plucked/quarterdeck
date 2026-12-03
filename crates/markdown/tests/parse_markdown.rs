@@ -1,12 +1,22 @@
 //! Parsing GitHub-flavored Markdown into blocks, through the public API.
 
 use qd_markdown::{
-    ColumnAlignment, HeadingLevel, InlineStyle, MarkdownBlock, MarkdownDocument, StyledRun,
-    TaskState,
+    ColumnAlignment, HeadingLevel, InlineStyle, MarkdownBlock, MarkdownDocument, SingleNewline,
+    StyledRun, TaskState,
 };
 
+/// The blocks of `source` read as a Markdown document, single newlines joined.
 fn blocks(source: &str) -> Vec<MarkdownBlock> {
-    MarkdownDocument::parse(source).blocks().to_vec()
+    MarkdownDocument::parse(source, SingleNewline::Space)
+        .blocks()
+        .to_vec()
+}
+
+/// The blocks of `source` read as GitHub comment text, single newlines kept as line breaks.
+fn comment_blocks(source: &str) -> Vec<MarkdownBlock> {
+    MarkdownDocument::parse(source, SingleNewline::LineBreak)
+        .blocks()
+        .to_vec()
 }
 
 fn paragraph_text(block: &MarkdownBlock) -> &str {
@@ -16,7 +26,8 @@ fn paragraph_text(block: &MarkdownBlock) -> &str {
     }
 }
 
-/// Headings keep their level and text; paragraphs join soft-wrapped lines with a space.
+/// Headings keep their level and text; a document's paragraphs join soft-wrapped lines with a
+/// space.
 #[test]
 fn parses_headings_and_paragraphs() {
     let parsed = blocks("# Title\n\nFirst line\nsecond line\n\n### Small");
@@ -32,6 +43,20 @@ fn parses_headings_and_paragraphs() {
             ..
         }
     ));
+}
+
+/// GitHub comment text keeps each single newline as a line break, in a paragraph and in a
+/// quote; a document joins the same lines with a space.
+#[test]
+fn comments_keep_single_newlines_as_line_breaks() {
+    assert_eq!(paragraph_text(&comment_blocks("a\nb")[0]), "a\nb");
+    assert_eq!(paragraph_text(&blocks("a\nb")[0]), "a b");
+    let quoted = |parsed: &[MarkdownBlock]| match parsed {
+        [MarkdownBlock::BlockQuote(inner)] => paragraph_text(&inner[0]).to_owned(),
+        other => panic!("expected one quote, got {other:?}"),
+    };
+    assert_eq!(quoted(&comment_blocks("> a\n> b")), "a\nb");
+    assert_eq!(quoted(&blocks("> a\n> b")), "a b");
 }
 
 /// Nested emphasis combines styles, and code spans are marked as code.
@@ -192,5 +217,5 @@ fn inline_br_breaks_line() {
 /// Empty input and whitespace give an empty document.
 #[test]
 fn empty_source_has_no_blocks() {
-    assert!(MarkdownDocument::parse("  \n\n").is_empty());
+    assert!(MarkdownDocument::parse("  \n\n", SingleNewline::Space).is_empty());
 }

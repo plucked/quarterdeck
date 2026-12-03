@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use qd_markdown::MarkdownDocument;
+use qd_markdown::{MarkdownDocument, SingleNewline};
 use qd_studio::{CalloutTone, CodeAnchor, StudioGraph, StudioSequence, StudioWidget, TableRole};
 
 use super::diagram_geometry::{DEFAULT_DIAGRAM_WIDTH, DiagramSize};
@@ -148,9 +148,10 @@ impl PreparedWidget {
     }
 }
 
-/// Markdown text parsed once, shared by every frame that draws it.
+/// Markdown text parsed once, shared by every frame that draws it. A brief is a written
+/// document, not GitHub comment text: a single newline joins its lines.
 fn parse(text: &str) -> Arc<MarkdownDocument> {
-    Arc::new(MarkdownDocument::parse(text))
+    Arc::new(MarkdownDocument::parse(text, SingleNewline::Space))
 }
 
 /// Puts `fitted` in place of `layout`; whether that changed its size by

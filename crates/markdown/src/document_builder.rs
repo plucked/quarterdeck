@@ -4,7 +4,7 @@ use crate::bare_urls::find_bare_urls;
 use crate::html_text::{is_line_break_tag, strip_html};
 use crate::{
     ColumnAlignment, HeadingLevel, InlineStyle, InlineText, ListItem, MarkdownBlock, MarkdownList,
-    MarkdownTable, TaskState,
+    MarkdownTable, SingleNewline, TaskState,
 };
 
 /// Text shown for an image without alt text; images render as links.
@@ -131,12 +131,14 @@ pub(crate) struct DocumentBuilder {
     inline: Option<OpenInline>,
     code_block: Option<(Option<String>, String)>,
     html_block: Option<String>,
+    /// What a soft line break inside a paragraph becomes.
+    single_newline: SingleNewline,
 }
 
 impl DocumentBuilder {
     /// Parses `source` as GitHub-flavored Markdown (tables, strikethrough,
-    /// task lists) into blocks.
-    pub(crate) fn build(source: &str) -> Vec<MarkdownBlock> {
+    /// task lists) into blocks, a single newline in a paragraph becoming `single_newline`.
+    pub(crate) fn build(source: &str, single_newline: SingleNewline) -> Vec<MarkdownBlock> {
         let options =
             Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
         let mut builder = Self {
@@ -144,6 +146,7 @@ impl DocumentBuilder {
             inline: None,
             code_block: None,
             html_block: None,
+            single_newline,
         };
         for event in Parser::new_ext(source, options) {
             builder.handle(event);
@@ -170,7 +173,10 @@ impl DocumentBuilder {
             Event::FootnoteReference(label) => {
                 self.push_inline(&format!("[^{label}]"), InlineStyle::PLAIN);
             }
-            Event::SoftBreak => self.push_inline(" ", InlineStyle::PLAIN),
+            Event::SoftBreak => match self.single_newline {
+                SingleNewline::LineBreak => self.push_inline("\n", InlineStyle::PLAIN),
+                SingleNewline::Space => self.push_inline(" ", InlineStyle::PLAIN),
+            },
             Event::HardBreak => self.push_inline("\n", InlineStyle::PLAIN),
             Event::Rule => {
                 self.close_implicit_paragraph();

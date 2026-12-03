@@ -171,7 +171,7 @@ fn pasting_lines_inside_nested_code_keeps_the_container(cx: &mut TestAppContext)
 /// Spaces and tabs on an under-indented quote or list payload line remain literal after parsing.
 #[gpui::test]
 fn editing_nested_code_keeps_literal_indentation(cx: &mut TestAppContext) {
-    use qd_markdown::{MarkdownBlock, MarkdownDocument};
+    use qd_markdown::{MarkdownBlock, MarkdownDocument, SingleNewline};
 
     cx.update(bind_text_area_keys);
     let (editor, visual) = cx.add_window_view(|window, cx| {
@@ -230,7 +230,7 @@ fn editing_nested_code_keeps_literal_indentation(cx: &mut TestAppContext) {
 
         // Compare the literal content GitHub would receive after Markdown consumes its quote padding.
         editor.update(visual, |area, _| {
-            let document = MarkdownDocument::parse(area.text());
+            let document = MarkdownDocument::parse(area.text(), SingleNewline::LineBreak);
             let nested = match document.blocks() {
                 [MarkdownBlock::BlockQuote(blocks)] => blocks,
                 [MarkdownBlock::List(list)] => &list.items[0].blocks,

@@ -1,5 +1,5 @@
-use crate::MarkdownBlock;
 use crate::document_builder::DocumentBuilder;
+use crate::{MarkdownBlock, SingleNewline};
 
 /// A parsed Markdown text: its blocks, ready to render.
 ///
@@ -13,10 +13,12 @@ pub struct MarkdownDocument {
 impl MarkdownDocument {
     /// Parses GitHub-flavored Markdown: `CommonMark` plus tables,
     /// strikethrough, task lists and bare web URLs as links. Raw HTML keeps only its text and `<br>`
-    /// line breaks; images become links labeled with their alt text.
-    pub fn parse(source: &str) -> Self {
+    /// line breaks; images become links labeled with their alt text. A single newline inside a
+    /// paragraph becomes `single_newline`: a line break for text GitHub shows in a pull request
+    /// or comment, a space for anything else.
+    pub fn parse(source: &str, single_newline: SingleNewline) -> Self {
         Self {
-            blocks: DocumentBuilder::build(source),
+            blocks: DocumentBuilder::build(source, single_newline),
         }
     }
 

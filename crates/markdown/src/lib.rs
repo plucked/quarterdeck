@@ -15,6 +15,8 @@
 //! - `block_format.rs`: editable Markdown block prefix kinds.
 //! - `inline_mark.rs`: inline delimiters and their original source ranges.
 //! - `markdown_document.rs`: `MarkdownDocument`, the parse entry point and its blocks.
+//! - `single_newline.rs`: `SingleNewline`, whether a newline in a paragraph renders as a line
+//!   break (GitHub pull requests and comments) or a space (Markdown files).
 //! - `document_builder.rs`: turns pulldown-cmark's events into blocks.
 //! - `markdown_block.rs`: `MarkdownBlock`, one paragraph, heading, code block, quote, list, table or rule.
 //! - `inline_text.rs`: `InlineText`, flattened text with its styled runs and links.
@@ -53,6 +55,7 @@ mod markdown_table;
 mod rich_blocks;
 mod rich_document;
 mod row_lead;
+mod single_newline;
 mod styled_run;
 mod task_state;
 
@@ -75,5 +78,6 @@ pub use markdown_table::MarkdownTable;
 pub use rich_blocks::RichBlocks;
 pub use rich_document::RichDocument;
 pub use row_lead::RowLead;
+pub use single_newline::SingleNewline;
 pub use styled_run::StyledRun;
 pub use task_state::TaskState;

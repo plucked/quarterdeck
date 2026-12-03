@@ -4,7 +4,7 @@ use gpui::{
     App, Context, Entity, Focusable as _, FontWeight, IntoElement, RenderOnce, Window, canvas, div,
     prelude::*, px, svg,
 };
-use qd_markdown::MarkdownDocument;
+use qd_markdown::{MarkdownDocument, SingleNewline};
 
 use super::markdown_format::MarkdownFormat;
 use super::text_area_actions::{Bold, Cancel, InsertLink, Italic, Submit, SubmitNow};
@@ -121,8 +121,12 @@ impl MarkdownEditor {
                 cx.stop_propagation();
                 area.update(cx, |area, cx| {
                     if !selected {
-                        area.markdown.preview = (mode == ComposeMode::Preview)
-                            .then(|| Arc::new(MarkdownDocument::parse(area.text())));
+                        area.markdown.preview = (mode == ComposeMode::Preview).then(|| {
+                            Arc::new(MarkdownDocument::parse(
+                                area.text(),
+                                SingleNewline::LineBreak,
+                            ))
+                        });
                         if mode != ComposeMode::Preview {
                             area.markdown.github = true;
                             area.markdown.source_mode = mode == ComposeMode::Source;
@@ -478,7 +482,10 @@ mod tests {
             let area = area.read(cx);
             assert_eq!(
                 area.markdown.preview.as_deref(),
-                Some(&MarkdownDocument::parse("**café**"))
+                Some(&MarkdownDocument::parse(
+                    "**café**",
+                    SingleNewline::LineBreak
+                ))
             );
             assert_eq!(&area.text()[area.selected_range.clone()], "café");
         });

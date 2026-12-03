@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use qd_github::PullRequest;
-use qd_markdown::MarkdownDocument;
+use qd_markdown::{MarkdownDocument, SingleNewline};
 
 /// The selected PR's parsed Markdown. The detail retains its document and
 /// text selection while the description stays the same.
@@ -16,7 +16,7 @@ impl ParsedDescription {
             document: pull_request
                 .body
                 .as_deref()
-                .map(MarkdownDocument::parse)
+                .map(|body| MarkdownDocument::parse(body, SingleNewline::LineBreak))
                 .filter(|document| !document.is_empty())
                 .map(Arc::new),
         }

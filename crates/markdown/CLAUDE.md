@@ -5,6 +5,7 @@
 | `markdown_document` | `MarkdownDocument::parse`, the entry point |
 | `document_builder` | pulldown-cmark events → blocks (container stack + one open inline text) |
 | `markdown_block` | `MarkdownBlock` enum |
+| `single_newline` | `SingleNewline` (LineBreak / Space): what a soft line break in a paragraph becomes, chosen by each `MarkdownDocument::parse` caller |
 | `rich_document` | styled draft projection and source offsets for editing |
 | `rich_blocks` | parsed block delimiters and list item spans |
 | `block_containers` | quotes and list items from the parser's events; `lazy_lines`: rows inside them lacking a marker or the indentation they ask for (lazy continuations), in `RichBlocks::lazy_line` |
@@ -23,5 +24,6 @@
 - UI-free: no gpui. The app's `markdown_view` renders the document.
 - Supported: CommonMark + tables, strikethrough, task lists, bare URL autolinks. Raw HTML keeps only its text; images become links labeled with alt text.
 - Not supported (yet): `#123` / `owner/repo#123` references and `@mentions` (need repo context), syntax highlighting, footnote definitions (flow in as paragraphs), `> [!NOTE]` alerts.
+- Single newlines: GitHub renders issues, pull requests (descriptions, comments, review comments) and discussions with each single newline as a line break, Markdown files joined with a space (GitHub Docs, "Basic writing and formatting syntax" → Line breaks). `SingleNewline::LineBreak` pushes `\n` into the inline text (as a hard break does), `Space` a space.
 - Runs are byte ranges on char boundaries, sorted and non-overlapping: gpui's `StyledText` requires that.
 - Public-API tests live in `tests/parse_markdown.rs`; helper unit tests sit beside their code.
