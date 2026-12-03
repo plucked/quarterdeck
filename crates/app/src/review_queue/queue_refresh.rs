@@ -11,7 +11,7 @@ use super::fetch_queue_lists::{
 };
 use super::github_access::GitHubAccess;
 use super::hidden_branches::without_hidden_branches;
-use super::listed_copy::{keep_known_states, listed_copy};
+use super::keep_known_states::keep_known_states;
 use super::pinned_reread::PinnedReread;
 use super::queue_lists::QueueLists;
 use super::refresh_follow_up::RefreshFollowUp;
@@ -23,6 +23,7 @@ use super::restore_phase::RestorePhase;
 use super::selection_after_refresh::SelectionAfterRefresh;
 use super::selection_origin::SelectionOrigin;
 use crate::app_settings::AppSettings;
+use crate::listed_copy::listed_copy;
 use crate::pull_request_detail::PullRequestDetail;
 
 impl ReviewQueue {

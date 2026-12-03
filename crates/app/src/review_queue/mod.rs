@@ -14,7 +14,8 @@
 //! - `queue_selection.rs`: selecting a pull request, taking a direct read into the selection, restoring the saved selection, recording the view state.
 //! - `queue_trees.rs`: joins native memberships and repository-qualified branches, orders rows and resolves the selected path.
 //! - `queue_stacks.rs`: the listed stacks' layers (cached, checked with GitHub), opening a stack's combined review.
-//! - `layer_opening.rs`: opening a stack layer the detail asks for, fetched when it is in no list (`OpeningLayer`, which records the merges and closes done here while its fetch runs, so the answer never undoes them).
+//! - `layer_opening.rs`: opening a stack layer the detail asks for, fetched when it is in no list, its answer never undoing a merge or close done here.
+//! - `opening_layer.rs`: `OpeningLayer`, a stack layer being fetched because it is in no list, with the merges and closes done here while its fetch runs.
 //! - `queue_actions.rs`: the queue's action handlers (tabs, files, layers, panels).
 //! - `sidebar_rendering.rs`: renders the queue list, its tabs, its status line and repository headers.
 //! - `pull_request_row_rendering.rs`: renders a standalone, opened or pinned pull request's sidebar row (`name#12` in the flat lists).
@@ -66,7 +67,7 @@
 //! - `open_target.rs`: `OpenTarget`, a pull request an "Open …" row fetches, and which rows a reference offers.
 //! - `queue_search_actions.rs`: the search field's events and cmd-k.
 //! - `first_result.rs`: `FirstResult`, what Return in the search field opens.
-//! - `listed_copy.rs`: `listed_copy`, a list's copy of a known pull request that never undoes a merge or close known here; `copy_after_read`, the same rule for a direct read (the pins', the Opened group's, the selection's); `keep_known_states`, the same for whole fetched lists.
+//! - `keep_known_states.rs`: `keep_known_states`, fetched lists taking each pull request known already by `crate::listed_copy`'s rule, so a merge or close known here stays.
 //! - `finished_state.rs`: `QueueLists::mark_finished`, a merge or close done here recorded on every copy of the pull request.
 //! - `finished_copies.rs`: `FinishedCopies`, which of the opened and pinned lists a recorded finish changed.
 //! - `opened_pull_requests.rs`: the rules of the Opened list (newest first, each once, at most 20, none a tab shows).
@@ -106,8 +107,8 @@ mod flat_repository_names;
 mod focus_mode_toggle;
 mod github_access;
 mod hidden_branches;
+mod keep_known_states;
 mod layer_opening;
-mod listed_copy;
 mod open_filter_chips;
 mod open_target;
 mod opened_group_actions;
@@ -115,6 +116,7 @@ mod opened_group_rendering;
 mod opened_pull_requests;
 mod opened_read_state;
 mod opened_reread;
+mod opening_layer;
 mod opening_plan;
 mod others_facet;
 mod others_filter_rendering;
@@ -176,6 +178,5 @@ mod startup_selection;
 mod tab_target;
 mod top_bar_rendering;
 
-pub use listed_copy::listed_copy;
 pub use review_queue::ReviewQueue;
 pub use top_bar_rendering::{TOP_BAR_HEIGHT, TRAFFIC_LIGHT_HEIGHT};

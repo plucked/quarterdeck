@@ -5,10 +5,10 @@ use qd_cache::PullRequestListKey;
 use qd_github::{GitHubClient, PullRequest};
 
 use super::ReviewQueue;
-use super::listed_copy::copy_after_read;
 use super::opened_reread::OpenedReread;
 use super::queue_lists::QueueLists;
 use super::selection_origin::SelectionOrigin;
+use crate::listed_copy::copy_after_read;
 
 impl ReviewQueue {
     /// Selects the opened pull request with id `id` from what is known at

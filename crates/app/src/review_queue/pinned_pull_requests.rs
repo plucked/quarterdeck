@@ -1,10 +1,10 @@
 use qd_cache::PinnedPullRequest;
 use qd_github::PullRequest;
 
-use super::listed_copy::{copy_after_read, listed_copy};
 use super::pin_placeholder::pin_placeholder;
 use super::pin_toggle::PinToggle;
 use super::queue_lists::QueueLists;
+use crate::listed_copy::{copy_after_read, listed_copy};
 
 /// The rules of the Pinned list: pull requests the viewer pinned by hand
 /// (from any tab, the Opened group or a stack layer; merged and closed ones

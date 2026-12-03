@@ -3,7 +3,6 @@ use qd_cache::{DetailScrollPosition, QueueTab, ReviewQueueViewState};
 use qd_github::PullRequest;
 
 use super::ReviewQueue;
-use super::listed_copy::copy_after_read;
 use super::queue_row::QueueRow;
 use super::restore_candidate::RestoreCandidate;
 use super::restore_phase::RestorePhase;
@@ -11,6 +10,7 @@ use super::saved_selection_lookup::SavedSelectionLookup;
 use super::selection_origin::SelectionOrigin;
 use super::selection_restore::SelectionRestore;
 use super::startup_selection::StartupSelection;
+use crate::listed_copy::copy_after_read;
 use crate::ui_state::UiStateRecorder;
 
 /// A selection saved before the last relaunch, not yet matched to the lists.

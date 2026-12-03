@@ -1,8 +1,8 @@
 use qd_github::PullRequest;
 
-use super::listed_copy::listed_copy;
 use super::queue_lists::QueueLists;
 use super::shown_pull_requests::ShownPullRequests;
+use crate::listed_copy::listed_copy;
 
 /// How many opened pull requests the queue keeps; the oldest opened drops out.
 const MAX_OPENED: usize = 20;

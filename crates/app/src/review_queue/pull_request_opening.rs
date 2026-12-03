@@ -2,11 +2,11 @@ use gpui::{Context, Task, Window};
 use qd_github::{GitHubClient, PullRequest};
 
 use super::ReviewQueue;
-use super::listed_copy::listed_copy;
 use super::open_target::OpenTarget;
 use super::opening_plan::OpeningPlan;
 use super::resolved_target::ResolvedTarget;
 use super::selection_origin::SelectionOrigin;
+use crate::listed_copy::listed_copy;
 use crate::shared_cache::SharedCache;
 
 /// A pull request being fetched from GitHub to be opened (an "Open …" row).

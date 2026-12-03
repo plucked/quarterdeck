@@ -3,7 +3,7 @@ use qd_github::{PullRequest, PullRequestState};
 
 use super::queue_window::{click, queue_window, selection, third_gadget};
 use crate::review_queue::ReviewQueue;
-use crate::review_queue::layer_opening::OpeningLayer;
+use crate::review_queue::opening_layer::OpeningLayer;
 use crate::review_queue::selection_origin::SelectionOrigin;
 use crate::shared_cache::SharedCache;
 

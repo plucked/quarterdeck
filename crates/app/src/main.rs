@@ -14,6 +14,7 @@
 //! - `controls/`: small reusable components (buttons, checkboxes, option rows, fold chevrons, tooltips, labels) and the option handler helper.
 //! - `scrollbar/`: `VerticalScrollbar`, a draggable scrollbar for any scroll container.
 //! - `shared_cache.rs`: `SharedCache`, the cache shared between views and background tasks, and the one rule for caching a pull request read from GitHub.
+//! - `listed_copy.rs`: `listed_copy`, a list's copy of a known pull request that never undoes a merge or close known here; `copy_after_read`, the same rule for a direct read.
 //! - `fetch_stack.rs`: gets a stack's layers from the cache, and checks them with GitHub.
 //! - `word_range_at.rs`: the word around an offset, for double-click selection.
 //! - `file_path_parts.rs`: `FilePathParts`, a file path split into its directory and its file name.
@@ -55,6 +56,7 @@ mod facet_chips;
 mod fetch_stack;
 mod file_path_parts;
 mod launch_app;
+mod listed_copy;
 mod main_window;
 mod markdown_view;
 mod pull_request_detail;

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use qd_cache::GitHubCache;
 use qd_github::PullRequest;
 
-use crate::review_queue::listed_copy;
+use crate::listed_copy::listed_copy;
 
 /// The cache, shared by the views and the background tasks they spawn, which
 /// end independently of each other. Clones share one connection.
