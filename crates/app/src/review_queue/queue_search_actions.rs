@@ -78,14 +78,16 @@ impl ReviewQueue {
         if self.search.query().is_empty() {
             return;
         }
-        let shown = self.shown_list();
+        // A pin not read yet is no result: its reference goes to its "Open …" row.
+        let shown = self.shown_pull_requests();
+        let tab = self.tab();
         let opened = &self.lists.opened;
         let first = FirstResult::decide(self.rows(), self.search.query(), |row| match row {
             QueueRow::PullRequest(index)
             | QueueRow::Layer {
                 listed: Some(index),
                 ..
-            } => shown.get(*index),
+            } => shown.selectable_at(tab, *index),
             QueueRow::Opened(index) => opened.get(*index),
             _ => None,
         });
@@ -107,7 +109,7 @@ impl ReviewQueue {
     /// Carries out the search's "Show … in To review" row at `index` (a click,
     /// or Return): switches to that tab and selects the pull request there,
     /// then gives the keys back to the queue. Nothing when that tab no
-    /// longer shows it.
+    /// longer shows it as itself (a pin not read yet is no target).
     pub(super) fn show_tab_target(
         &mut self,
         index: usize,
@@ -119,8 +121,7 @@ impl ReviewQueue {
         };
         let Some(pull_request) = self
             .shown_pull_requests()
-            .tab_list(target.tab)
-            .iter()
+            .selectable_in(target.tab)
             .find(|pull_request| pull_request.id == target.pull_request_id)
             .cloned()
         else {

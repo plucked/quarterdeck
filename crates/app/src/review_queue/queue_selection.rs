@@ -32,12 +32,13 @@ impl ReviewQueue {
     /// shows it from the top and records the new selection (as pinned when
     /// only the pins hold it). A pin not read yet is not selectable.
     pub(super) fn select(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(pull_request) = self.shown_list().get(index).cloned() else {
+        let Some(pull_request) = self
+            .shown_pull_requests()
+            .selectable_at(self.tab(), index)
+            .cloned()
+        else {
             return;
         };
-        if self.lists.is_pin_placeholder(pull_request.id) {
-            return;
-        }
         let origin = self.origin_of_row(pull_request.id);
         self.select_pull_request(pull_request, origin, cx);
     }

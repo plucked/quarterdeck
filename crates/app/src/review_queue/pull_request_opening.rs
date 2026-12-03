@@ -45,7 +45,10 @@ impl ReviewQueue {
         self.startup_selection_pending = false;
         let plan = OpeningPlan::decide(&target, &self.shown_pull_requests(), &self.resolved);
         match plan {
-            OpeningPlan::SelectShown(_) | OpeningPlan::SelectOpened(_) | OpeningPlan::Add(_) => {
+            OpeningPlan::SelectShown(_)
+            | OpeningPlan::SelectOpened(_)
+            | OpeningPlan::Add(_)
+            | OpeningPlan::FillPin(_) => {
                 self.carry_out_opening(plan, cx);
                 self.leave_search_field(window, cx);
             }
@@ -85,10 +88,11 @@ impl ReviewQueue {
         cx.notify();
     }
 
-    /// Shows what the running open fetched: where a tab shows it, else in
-    /// the Opened group, selected either way, the typed target remembered
-    /// as that pull request; or why it could not be opened.
-    fn finish_opening(
+    /// Shows what the running open fetched: where a tab shows it, in its
+    /// pin when it was a pin not read yet, else in the Opened group,
+    /// selected either way, the typed target remembered as that pull
+    /// request; or why it could not be opened.
+    pub(super) fn finish_opening(
         &mut self,
         fetched: anyhow::Result<PullRequest>,
         window: &mut Window,
@@ -128,6 +132,11 @@ impl ReviewQueue {
             OpeningPlan::Add(pull_request) => {
                 self.change_opened(|lists| lists.add_opened(pull_request.clone()), cx);
                 self.select_pull_request(pull_request, SelectionOrigin::Opened, cx);
+            }
+            OpeningPlan::FillPin(pull_request) => {
+                self.fill_pin(pull_request.clone(), cx);
+                let origin = self.origin_of_row(pull_request.id);
+                self.select_pull_request(pull_request, origin, cx);
             }
             OpeningPlan::Fetch => {}
         }

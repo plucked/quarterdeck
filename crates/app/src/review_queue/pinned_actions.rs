@@ -79,6 +79,14 @@ impl ReviewQueue {
         self.show_changed_pins(cx);
     }
 
+    /// Fills the pin of `pull_request` (a pin not read yet, just fetched to
+    /// be opened) with it, at once rather than at the next refresh; saved.
+    pub(super) fn fill_pin(&mut self, pull_request: PullRequest, cx: &mut Context<Self>) {
+        if self.fetched.update_pinned(pull_request) {
+            self.show_changed_pins(cx);
+        }
+    }
+
     /// After the pins changed in `fetched`: the shown lists take them, the
     /// pins are saved, an opened one now pinned leaves the Opened group, and
     /// the tabs show the result.

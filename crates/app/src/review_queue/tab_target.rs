@@ -33,7 +33,8 @@ impl TabTarget {
     /// names exactly ([`QueueQuery::is_referenced`]: that number, in its
     /// repository when named) that another tab shows (Mine, To review,
     /// Others, Pinned in that order; each pull request once), unless the
-    /// shown tab or the Opened group has it already. None for words.
+    /// shown tab or the Opened group has it already. A pin not read yet
+    /// (a placeholder) is never a target. None for words.
     pub fn for_query(
         query: &QueueQuery,
         shown: &ShownPullRequests<'_>,
@@ -46,8 +47,7 @@ impl TabTarget {
 
         // Those the shown tab or the Opened group has need no row.
         let mut placed: HashSet<u64> = shown
-            .tab_list(current)
-            .iter()
+            .selectable_in(current)
             .chain(&shown.lists.opened)
             .filter(is_named)
             .map(|pull_request| pull_request.id)
@@ -56,7 +56,7 @@ impl TabTarget {
         // The others, by the first other tab showing each.
         let mut targets = Vec::new();
         for tab in QueueTab::ALL.into_iter().filter(|tab| *tab != current) {
-            for pull_request in shown.tab_list(tab).iter().filter(is_named) {
+            for pull_request in shown.selectable_in(tab).filter(is_named) {
                 if placed.insert(pull_request.id) {
                     targets.push(Self {
                         tab,
@@ -199,5 +199,22 @@ mod tests {
             labels("gadget 12", &lists, QueueTab::Authored),
             Vec::<String>::new()
         );
+    }
+
+    /// A pin not read yet is offered in no tab: its reference is left to
+    /// the "Open …" row, which reads it.
+    #[test]
+    fn never_offers_a_placeholder_pin() {
+        let mut lists = QueueLists {
+            authored: vec![pull_request("a", 12)],
+            pinned: vec![pull_request("bb", 7)],
+            ..QueueLists::default()
+        };
+        lists.pin_placeholders.insert(pull_request("bb", 7).id);
+        assert_eq!(
+            labels("octo/bb#7", &lists, QueueTab::Authored),
+            Vec::<String>::new()
+        );
+        assert_eq!(labels("7", &lists, QueueTab::Others), Vec::<String>::new());
     }
 }

@@ -7,7 +7,8 @@ use super::shown_pull_requests::ShownPullRequests;
 /// What opening a pull request does, by the rule of [`ShownPullRequests`]:
 /// one with a row is selected there; one without a row goes to the
 /// Opened group (and is selected there); only one the queue does not hold
-/// at all costs requests.
+/// at all costs requests. A pin not read yet (a placeholder) is not held:
+/// it is fetched, and the copy fetched fills the pin in.
 #[derive(Debug, PartialEq, Eq)]
 pub enum OpeningPlan {
     /// A tab shows it: select it (as listed).
@@ -18,6 +19,10 @@ pub enum OpeningPlan {
     /// its filter hides), or GitHub just sent it: put it first in the
     /// Opened group and select it there.
     Add(PullRequest),
+    /// GitHub just sent a pull request pinned but not read yet (its
+    /// placeholder, under the repository's name when it was pinned): the
+    /// pin takes this copy, which is selected as pinned.
+    FillPin(PullRequest),
     /// The queue does not hold it: ask GitHub.
     Fetch,
 }
@@ -52,12 +57,15 @@ impl OpeningPlan {
     }
 
     /// Decides for `fetched`, what GitHub answered for an opened target:
-    /// selected where a tab shows it (it may have arrived meanwhile), else
-    /// put in the Opened group.
+    /// selected where a tab shows it (it may have arrived meanwhile), the
+    /// pin filled in when it is a pin not read yet, else put in the Opened
+    /// group.
     pub fn after_fetch(fetched: PullRequest, shown: &ShownPullRequests<'_>) -> Self {
-        match shown.find_by_id(fetched.id) {
-            Some(with_row) => Self::SelectShown(with_row.clone()),
-            None => Self::Add(fetched),
+        let is_placeholder = shown.lists.is_pin_placeholder(fetched.id);
+        match (shown.find_by_id(fetched.id), is_placeholder) {
+            (Some(with_row), _) => Self::SelectShown(with_row.clone()),
+            (None, true) => Self::FillPin(fetched),
+            (None, false) => Self::Add(fetched),
         }
     }
 }
@@ -199,6 +207,35 @@ mod tests {
         assert_eq!(
             OpeningPlan::after_fetch(pull_request("gears", 2), &shown),
             OpeningPlan::Add(pull_request("gears", 2))
+        );
+    }
+
+    /// A pin not read yet is fetched, never selected as its placeholder;
+    /// what GitHub sends (here under the repository's new name) fills it in.
+    #[test]
+    fn a_placeholder_pin_is_fetched_and_filled_in() {
+        let mut lists = lists();
+        lists.pinned.push(pull_request("old-gadgets", 6));
+        lists.pin_placeholders.insert(6);
+        let shown = ShownPullRequests {
+            lists: &lists,
+            others_shown: &[],
+        };
+        assert_eq!(
+            OpeningPlan::decide(&target("old-gadgets", 6), &shown, &[]),
+            OpeningPlan::Fetch
+        );
+        let renamed = ResolvedTarget {
+            target: target("gadgets", 6),
+            pull_request_id: 6,
+        };
+        assert_eq!(
+            OpeningPlan::decide(&target("gadgets", 6), &shown, &[renamed]),
+            OpeningPlan::Fetch
+        );
+        assert_eq!(
+            OpeningPlan::after_fetch(pull_request("gadgets", 6), &shown),
+            OpeningPlan::FillPin(pull_request("gadgets", 6))
         );
     }
 }

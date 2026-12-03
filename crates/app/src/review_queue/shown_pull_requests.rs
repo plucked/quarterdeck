@@ -9,8 +9,15 @@ use super::queue_lists::QueueLists;
 /// after the hidden branch rules (`lists` are the shown lists), or Pinned
 /// (every pin, which neither rules nor filters narrow). `reviewed` is shown
 /// by no tab, and an Others pull request its filter hides has no row
-/// either, unless pinned. The search's "Open …" rows, the Opened group and opening by
-/// number all go by this rule.
+/// either, unless pinned. The search's "Open …" rows, the "Show … in" rows,
+/// the Opened group, selecting a row and opening by number all go by this
+/// rule.
+///
+/// It is also the one place that keeps a pin not read yet (a placeholder:
+/// its cached row went with Clear cache) from being taken for its pull
+/// request: the Pinned tab draws its row ([`Self::tab_list`]), but it is
+/// never selected, never offered in another tab, and never found, so
+/// opening its reference fetches the pull request and fills the pin in.
 pub struct ShownPullRequests<'lists> {
     pub lists: &'lists QueueLists,
     /// The Others pull requests its filters pass.
@@ -18,7 +25,8 @@ pub struct ShownPullRequests<'lists> {
 }
 
 impl<'lists> ShownPullRequests<'lists> {
-    /// What `tab` shows (before a search narrows it).
+    /// What `tab` shows (before a search narrows it): its rows, a pin not
+    /// read yet included.
     pub fn tab_list(&self, tab: QueueTab) -> &'lists [PullRequest] {
         match tab {
             QueueTab::Authored => &self.lists.authored,
@@ -28,27 +36,53 @@ impl<'lists> ShownPullRequests<'lists> {
         }
     }
 
-    /// Every pull request a tab shows, tab by tab.
-    fn with_rows(&self) -> impl Iterator<Item = &'lists PullRequest> {
-        QueueTab::ALL.into_iter().flat_map(|tab| self.tab_list(tab))
+    /// The pull request `tab`'s row at `index` (of [`Self::tab_list`])
+    /// stands for, when it can be selected: not a pin's placeholder.
+    pub fn selectable_at(&self, tab: QueueTab, index: usize) -> Option<&'lists PullRequest> {
+        self.tab_list(tab)
+            .get(index)
+            .filter(|pull_request| is_selectable(self.lists, pull_request))
     }
 
-    /// The pull request `number` of `repo` a tab shows (the repository's case aside).
+    /// The pull requests `tab` shows that can be selected, in its order.
+    pub fn selectable_in(&self, tab: QueueTab) -> impl Iterator<Item = &'lists PullRequest> {
+        let lists = self.lists;
+        self.tab_list(tab)
+            .iter()
+            .filter(move |pull_request| is_selectable(lists, pull_request))
+    }
+
+    /// Every pull request a tab shows that can be selected, tab by tab.
+    fn with_rows(&self) -> impl Iterator<Item = &'lists PullRequest> {
+        QueueTab::ALL
+            .into_iter()
+            .flat_map(|tab| self.selectable_in(tab))
+    }
+
+    /// The pull request `number` of `repo` a tab shows (the repository's
+    /// case aside), not a placeholder.
     pub fn find(&self, repo: &RepoRef, number: u64) -> Option<&'lists PullRequest> {
         self.with_rows().find(|pull_request| {
             pull_request.number == number && pull_request.repo.is_same_as(repo)
         })
     }
 
-    /// The pull request with id `id` a tab shows.
+    /// The pull request with id `id` a tab shows, not a placeholder.
     pub fn find_by_id(&self, id: u64) -> Option<&'lists PullRequest> {
         self.with_rows().find(|pull_request| pull_request.id == id)
     }
 
-    /// Whether a tab shows the pull request with id `id`.
+    /// Whether a tab shows the pull request with id `id` as itself (a
+    /// placeholder does not).
     pub fn has_row(&self, id: u64) -> bool {
         self.find_by_id(id).is_some()
     }
+}
+
+/// Whether `pull_request`, shown by a tab of `lists`, stands for itself:
+/// every one does except a pin's placeholder (a pin not read yet).
+fn is_selectable(lists: &QueueLists, pull_request: &PullRequest) -> bool {
+    !lists.is_pin_placeholder(pull_request.id)
 }
 
 #[cfg(test)]
@@ -111,5 +145,36 @@ mod tests {
         };
         assert_eq!(shown.find(&other_case, 2).map(|found| found.id), Some(2));
         assert_eq!(shown.find(&other_case, 3), None);
+    }
+
+    /// A pin not read yet draws its row in Pinned but is never selected,
+    /// found or counted as shown; once read it is.
+    #[test]
+    fn a_placeholder_pin_is_a_row_but_never_a_selection() {
+        let mut lists = QueueLists {
+            pinned: vec![pull_request(5), pull_request(7)],
+            ..QueueLists::default()
+        };
+        lists.pin_placeholders.insert(5);
+        let shown = ShownPullRequests {
+            lists: &lists,
+            others_shown: &[],
+        };
+        assert_eq!(shown.tab_list(QueueTab::Pinned).len(), 2);
+        assert_eq!(shown.selectable_at(QueueTab::Pinned, 0), None);
+        assert_eq!(
+            shown
+                .selectable_at(QueueTab::Pinned, 1)
+                .map(|found| found.id),
+            Some(7)
+        );
+        let selectable: Vec<u64> = shown
+            .selectable_in(QueueTab::Pinned)
+            .map(|pinned| pinned.id)
+            .collect();
+        assert_eq!(selectable, [7]);
+        assert!(!shown.has_row(5));
+        assert_eq!(shown.find(&pull_request(5).repo, 5), None);
+        assert!(shown.has_row(7));
     }
 }
