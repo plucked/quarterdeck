@@ -36,6 +36,17 @@ pub(in crate::pull_request_detail) fn revealed_fixture(
     destination: NoteDestination,
     cx: &mut Context<PullRequestDetail>,
 ) -> PullRequestDetail {
+    revealing_fixture(services, destination, 4..7, cx)
+}
+
+/// [`revealed_fixture`] showing the lines `revealed` (new numbers, end
+/// excluded) of the file's text instead.
+fn revealing_fixture(
+    services: AppServices,
+    destination: NoteDestination,
+    revealed: std::ops::Range<u32>,
+    cx: &mut Context<PullRequestDetail>,
+) -> PullRequestDetail {
     let mut detail = PullRequestDetail::new(services, cx);
     detail.pull_request = Some(pull_request(1, "version"));
     detail.diff_settings.layout = DiffLayout::Unified;
@@ -49,7 +60,8 @@ pub(in crate::pull_request_detail) fn revealed_fixture(
         sha: None,
     };
     let loaded =
-        LoadedFile::build_revealing(file, detail.diff_settings.diff_options(), TEXT, 4..7).unwrap();
+        LoadedFile::build_revealing(file, detail.diff_settings.diff_options(), TEXT, revealed)
+            .unwrap();
     detail.changed_files = Some(ChangedFiles::Loaded(vec![loaded]));
     detail.viewed_scope = Some(ReviewScope::PullRequest(1));
     detail.shown_head_sha = Some(HEAD.into());
@@ -193,4 +205,99 @@ fn github_drafts_beyond_the_patch_say_how_they_go(cx: &mut gpui::TestAppContext)
             crate::pull_request_detail::review_comments::note_key(id)
         )
     ));
+}
+
+/// Cards under the file header whose lines the diff hides (a draft beyond
+/// the patch after a relaunch, a comment GitHub's website made outside the
+/// hunks) offer Show in file, which reveals their lines so each sits under
+/// its line; the website's comment says its line until then.
+#[gpui::test]
+fn show_in_file_reveals_the_lines_of_a_card_under_the_header(cx: &mut gpui::TestAppContext) {
+    use qd_cache::{NoteId, ReviewNote};
+    use qd_github::{ReviewThread, ThreadPermissions, ThreadSubjectType};
+
+    use crate::pull_request_detail::card_place::CardPlace;
+    use crate::pull_request_detail::detail_row::DetailRow;
+    use crate::pull_request_detail::thread_label::ThreadLabel;
+
+    // Lines 4–6 hidden between the hunks (line 10 revealed: the text is here).
+    let directory = tempfile::tempdir().unwrap();
+    let services = cached_services(cx, directory.path());
+    let (pane, visual) = cx.add_window_view(|_, cx| {
+        let mut detail = revealing_fixture(services, NoteDestination::GitHub, 10..11, cx);
+        detail.review.comments.notes.push(ReviewNote {
+            id: NoteId::generate(),
+            destination: NoteDestination::GitHub,
+            scope: ReviewScope::PullRequest(1),
+            path: "a.txt".into(),
+            head_sha: Some(HEAD.into()),
+            base_sha: Some(BASE.into()),
+            excerpt: None,
+            anchor: NoteAnchor::Line {
+                side: LineSide::New,
+                line: 5,
+                start_line: None,
+            },
+            body: "Kept from before the relaunch".into(),
+            created_at: 0,
+            updated_at: 0,
+        });
+        let state = detail.review.comments.github.as_mut().unwrap();
+        state.threads.push(ReviewThread {
+            id: "T_website".into(),
+            path: "a.txt".into(),
+            subject_type: ThreadSubjectType::Line,
+            side: LineSide::New,
+            line: Some(4),
+            start_line: None,
+            original_line: Some(4),
+            is_resolved: false,
+            is_outdated: false,
+            permissions: ThreadPermissions::default(),
+            comments: vec![],
+        });
+        detail.rebuild_rows(ScrollAnchor::Top);
+        detail
+    });
+    let card_places = |visual: &mut gpui::VisualTestContext| {
+        visual.update(|_, app| {
+            let rows = &pane.read(app).rows;
+            (0..rows.len())
+                .filter_map(|index| match rows.get(index) {
+                    Some(DetailRow::CommentCard { card, place, .. }) => Some((card, place)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+
+    // Both cards sit under the header; the website's says its line, and both offer Show in file.
+    assert_eq!(
+        card_places(visual),
+        [(0, CardPlace::UnderHeader), (1, CardPlace::UnderHeader)]
+    );
+    visual.update(|_, app| {
+        let detail = pane.read(app);
+        let thread = &detail.review().comments.github.as_ref().unwrap().threads[0];
+        assert_eq!(
+            ThreadLabel::decide(thread, None, CardPlace::UnderHeader),
+            ThreadLabel::Lines("Line 4".into())
+        );
+        assert!(detail.card_lines_to_reveal(0).is_some());
+        assert!(detail.card_lines_to_reveal(1).is_some());
+    });
+    assert!(visual.debug_bounds("show-in-file-0").is_some());
+
+    // Show in file on the draft reveals lines 2–8 (5 and three around): both cards sit under their lines.
+    click("show-in-file-1", Modifiers::default(), visual);
+    assert_eq!(
+        card_places(visual),
+        [(0, CardPlace::OnLine), (1, CardPlace::OnLine)]
+    );
+    visual.update(|_, app| {
+        let detail = pane.read(app);
+        assert!(detail.card_lines_to_reveal(1).is_none());
+        let shown = &detail.loaded_files()[0].diff;
+        assert_eq!(shown.hunks().len(), 1, "the revealed lines join both hunks");
+    });
 }

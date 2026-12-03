@@ -166,6 +166,11 @@ impl LoadedFile {
         &self.patch_diff
     }
 
+    /// The unchanged lines the shown diff leaves out, in file order.
+    pub fn gaps(&self) -> &[ContextGap] {
+        &self.gaps
+    }
+
     /// The hidden lines at `place`, if the diff leaves any out there.
     pub fn gap_at(&self, place: GapPlace) -> Option<&ContextGap> {
         self.gaps.iter().find(|gap| gap.place == place)

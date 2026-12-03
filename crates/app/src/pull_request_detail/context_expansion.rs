@@ -1,13 +1,19 @@
+use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::Context;
 use qd_diff::{GapPlace, SourceLines};
 
+use super::diff_line_ref::DiffLineRef;
 use super::fetch_file_text::fetch_file_text;
 use super::highlighted_diff::HighlightedDiff;
+use super::lines_to_reveal::lines_to_reveal;
 use super::loaded_file::{FileContext, LoadedFile};
 use super::pull_request_detail::PullRequestDetail;
 use crate::diff_view::{FileTextLoad, GapPart};
+
+/// Rows kept above a line Show in file scrolls to, so the code above it shows.
+const SCROLL_CONTEXT_ROWS: usize = 2;
 
 impl PullRequestDetail {
     /// Reveals part `part` of the hidden lines at `place` in file `file`.
@@ -21,13 +27,56 @@ impl PullRequestDetail {
         part: GapPart,
         cx: &mut Context<Self>,
     ) {
-        let Some(loaded) = self.loaded_files().get(file) else {
-            return;
-        };
-        let Some(gap) = loaded.gap_at(place) else {
+        let Some(gap) = self
+            .loaded_files()
+            .get(file)
+            .and_then(|loaded| loaded.gap_at(place))
+        else {
             return;
         };
         let lines = part.lines_of(gap);
+        self.reveal_lines(file, lines, cx);
+    }
+
+    /// Shows card `card`'s lines in its file when the diff hides them
+    /// (Show in file): reveals them with a few lines around, fetching the
+    /// file's text first when it is not here (from the cache, else one
+    /// request), then scrolls to the line the card sits under.
+    pub(super) fn show_card_in_file(&mut self, card: usize, cx: &mut Context<Self>) {
+        let Some((line, lines)) = self.card_lines_to_reveal(card) else {
+            return;
+        };
+        self.context_loads_mut().scroll_after_reveal(line);
+        self.reveal_lines(line.file, lines, cx);
+    }
+
+    /// The line card `card` sits under and the lines Show in file reveals
+    /// for it; `None` when it has no line at the shown revision, or the
+    /// diff does not hide it ([`lines_to_reveal`]).
+    pub(super) fn card_lines_to_reveal(&self, card: usize) -> Option<(DiffLineRef, Range<u32>)> {
+        let placed = self.review().cards.get(card)?;
+        let (side, last) = placed.anchor?;
+        let file = self.file_of_path(&placed.path)?;
+        let first = placed.start_line.unwrap_or(last);
+        let lines = lines_to_reveal(&self.loaded_files()[file], side, first, last)?;
+        Some((
+            DiffLineRef {
+                file,
+                side,
+                line: last,
+            },
+            lines,
+        ))
+    }
+
+    /// Reveals `lines` (new-side numbers, end excluded) of file `file`. The
+    /// first time, the file's text is fetched (from the cache, else one
+    /// request), then the lines show; the file's rows alone are rebuilt, and
+    /// its colors are worked out again in the background.
+    fn reveal_lines(&mut self, file: usize, lines: Range<u32>, cx: &mut Context<Self>) {
+        let Some(loaded) = self.loaded_files().get(file) else {
+            return;
+        };
 
         // The text is here: reveal at once.
         if let Some(context) = loaded.context() {
@@ -123,6 +172,13 @@ impl PullRequestDetail {
         *slot = expanded.clone();
         self.rebuild_file_rows(file);
         self.color_file(file, expanded, cx);
+
+        // Show in file asked for these lines: bring its line into view.
+        if let Some(line) = self.context_loads_mut().take_scroll_after_reveal(file)
+            && let Some(row) = self.row_of_line(file, line.side, line.line)
+        {
+            self.scroll_to_row(row.saturating_sub(SCROLL_CONTEXT_ROWS));
+        }
         cx.notify();
     }
 

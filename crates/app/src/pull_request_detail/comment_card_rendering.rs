@@ -18,7 +18,7 @@ use crate::avatar_images::Avatar;
 use crate::controls::{
     Button, IconButton, IconButtonTone, NumberFlow, Pill, PillStyle, TextTooltip,
 };
-use crate::diff_view::frame_file_row;
+use crate::diff_view::{FileTextLoad, frame_file_row};
 use crate::display_text::short_date;
 use crate::markdown_view::MarkdownView;
 use crate::text_area::MarkdownEditor;
@@ -53,6 +53,9 @@ struct ThreadHeaderParts {
     badges: Vec<AnyElement>,
     /// Copy link, first among the actions.
     link: Option<IconButton>,
+    /// Show in file, after the link, on a card under the file header whose
+    /// lines the diff hides.
+    show_in_file: Option<Button>,
     /// Resolve or Reopen, last among the actions.
     resolution: Option<Button>,
 }
@@ -75,6 +78,7 @@ impl PullRequestDetail {
         let Some(placed) = self.review().cards.get(card) else {
             return div().into_any_element();
         };
+        let show_in_file = self.render_show_in_file_button(card, place, cx);
         let content = match &placed.card {
             CommentCard::Thread { thread, replies } => self
                 .review()
@@ -83,16 +87,45 @@ impl PullRequestDetail {
                 .as_ref()
                 .and_then(|state| state.threads.get(*thread))
                 .map(|thread| {
-                    self.render_thread_card(thread, replies, place, cx)
+                    self.render_thread_card(thread, replies, place, show_in_file, cx)
                         .into_any_element()
                 }),
-            CommentCard::Note(id) => self
-                .review()
-                .comments
-                .note(*id)
-                .map(|note| self.render_note_card(note, cx).into_any_element()),
+            CommentCard::Note(id) => self.review().comments.note(*id).map(|note| {
+                self.render_note_card(note, show_in_file, cx)
+                    .into_any_element()
+            }),
         };
         frame_file_row(div().px_4().py_1p5().children(content)).into_any_element()
+    }
+
+    /// Show in file on card `card` at `place`: offered under the file header
+    /// when the card has lines at the shown revision the diff hides; it
+    /// reveals them (`show_card_in_file`) so the card sits under its line.
+    /// While the file's text loads it waits, saying so.
+    fn render_show_in_file_button(
+        &self,
+        card: usize,
+        place: CardPlace,
+        cx: &mut Context<Self>,
+    ) -> Option<Button> {
+        if place != CardPlace::UnderHeader {
+            return None;
+        }
+        let (line, _) = self.card_lines_to_reveal(card)?;
+        let is_loading = self.context_loads().load_of(line.file) == Some(&FileTextLoad::Loading);
+        let label = if is_loading {
+            "Loading the file…"
+        } else {
+            "Show in file"
+        };
+        Some(
+            Button::new(element_id("show-in-file", &card.to_string()), label)
+                .ghost()
+                .disabled(is_loading)
+                .on_click(cx.listener(move |detail, _, _, cx| {
+                    detail.show_card_in_file(card, cx);
+                })),
+        )
     }
 
     /// The editor of a new comment under its line, inside its file's frame.
@@ -212,12 +245,15 @@ impl PullRequestDetail {
         thread: &ReviewThread,
         replies: &[NoteId],
         place: CardPlace,
+        show_in_file: Option<Button>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let thread_id = thread.id.clone();
 
         // Every comment, the first with the conversation's state and actions.
-        let mut thread_parts = Some(self.thread_header_parts(thread, place, cx));
+        let mut parts = self.thread_header_parts(thread, place, cx);
+        parts.show_in_file = show_in_file;
+        let mut thread_parts = Some(parts);
         let mut card = card_frame().debug_selector(|| format!("thread-card-{thread_id}"));
         for comment in &thread.comments {
             card = card.child(self.render_thread_comment(comment, thread_parts.take(), cx));
@@ -228,11 +264,13 @@ impl PullRequestDetail {
             let ThreadHeaderParts {
                 badges,
                 link,
+                show_in_file,
                 resolution,
             } = parts;
             let actions = link
                 .map(IntoElement::into_any_element)
                 .into_iter()
+                .chain(show_in_file.map(IntoElement::into_any_element))
                 .chain(resolution.map(IntoElement::into_any_element))
                 .collect();
             card = card.child(render_header_row(div().children(badges), actions));
@@ -241,7 +279,7 @@ impl PullRequestDetail {
         // Then the viewer's draft replies.
         for reply in replies {
             if let Some(note) = self.review().comments.note(*reply) {
-                card = card.child(self.render_note_body(note, "Draft reply", cx));
+                card = card.child(self.render_note_body(note, "Draft reply", None, cx));
             }
         }
 
@@ -337,6 +375,7 @@ impl PullRequestDetail {
         ThreadHeaderParts {
             badges,
             link,
+            show_in_file: None,
             resolution,
         }
     }
@@ -384,6 +423,7 @@ impl PullRequestDetail {
         let ThreadHeaderParts {
             mut badges,
             link,
+            show_in_file,
             resolution,
         } = thread_parts.unwrap_or_default();
 
@@ -423,11 +463,45 @@ impl PullRequestDetail {
                 )
             });
 
-        // The link, this comment's Edit and Delete, then resolving the conversation.
+        // The link, Show in file, this comment's Edit and Delete, then resolving the conversation.
         let mut actions: Vec<AnyElement> = link
             .map(IntoElement::into_any_element)
             .into_iter()
+            .chain(show_in_file.map(IntoElement::into_any_element))
             .collect();
+        actions.extend(Self::render_comment_actions(comment, is_editing, cx));
+        actions.extend(resolution.map(IntoElement::into_any_element));
+
+        // The header, then the body or its editor.
+        let header =
+            render_header_row(leading, actions).debug_selector(selector("thread-comment-header"));
+        let body = self.render_comment_body(
+            editing,
+            element_id("edit", &comment.id),
+            "Save on GitHub",
+            &comment.id,
+            cx,
+        );
+        div()
+            .id(element_id("thread-comment", &comment.id))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .when(has_divider, |comment| {
+                comment.pt_2().border_t_1().border_color(theme::border())
+            })
+            .child(header)
+            .child(body)
+    }
+
+    /// A GitHub comment's Edit (unless it is being edited) and Delete, as
+    /// far as the viewer may.
+    fn render_comment_actions(
+        comment: &ThreadComment,
+        is_editing: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut actions = Vec::new();
         if comment.can_update && !is_editing {
             let (id, body) = (comment.id.clone(), comment.body.clone());
             actions.push(
@@ -457,32 +531,16 @@ impl PullRequestDetail {
                     .into_any_element(),
             );
         }
-        actions.extend(resolution.map(IntoElement::into_any_element));
-
-        // The header, then the body or its editor.
-        let header =
-            render_header_row(leading, actions).debug_selector(selector("thread-comment-header"));
-        let body = self.render_comment_body(
-            editing,
-            element_id("edit", &comment.id),
-            "Save on GitHub",
-            &comment.id,
-            cx,
-        );
-        div()
-            .id(element_id("thread-comment", &comment.id))
-            .flex()
-            .flex_col()
-            .gap_1()
-            .when(has_divider, |comment| {
-                comment.pt_2().border_t_1().border_color(theme::border())
-            })
-            .child(header)
-            .child(body)
+        actions
     }
 
     /// One of the user's notes as a card of its own.
-    fn render_note_card(&self, note: &ReviewNote, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_note_card(
+        &self,
+        note: &ReviewNote,
+        show_in_file: Option<Button>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let label = if note.matches_revision(self.shown_head_sha(), self.shown_base_sha.as_deref())
         {
             match note.destination {
@@ -492,15 +550,16 @@ impl PullRequestDetail {
         } else {
             "Outdated note"
         };
-        card_frame().child(self.render_note_body(note, label, cx))
+        card_frame().child(self.render_note_body(note, label, show_in_file, cx))
     }
 
-    /// A note's label, lines, body and edit and delete buttons; the editor
-    /// while it is being edited.
+    /// A note's label, lines, body and Show in file (when given), edit and
+    /// delete buttons; the editor while it is being edited.
     fn render_note_body(
         &self,
         note: &ReviewNote,
         label: &'static str,
+        show_in_file: Option<Button>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let id = note.id;
@@ -535,7 +594,10 @@ impl PullRequestDetail {
                     FILE_COMMENT_DRAFT_TOOLTIP,
                 ))
             });
-        let mut actions = Vec::new();
+        let mut actions: Vec<AnyElement> = show_in_file
+            .map(IntoElement::into_any_element)
+            .into_iter()
+            .collect();
         if !is_editing {
             let body = note.body.clone();
             actions.push(

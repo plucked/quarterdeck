@@ -4,11 +4,12 @@ use std::ops::Range;
 use gpui::Task;
 use qd_diff::RevealedLines;
 
+use super::diff_line_ref::DiffLineRef;
 use crate::diff_view::FileTextLoad;
 
 /// The file texts being fetched to reveal lines around hunks, by file
-/// index, with the lines asked for meanwhile and the tasks fetching them
-/// and coloring the grown diffs. Dropping a task cancels it, so a new pull
+/// index, with the lines asked for meanwhile, the tasks fetching them and
+/// coloring the grown diffs, and the line Show in file scrolls to after. Dropping a task cancels it, so a new pull
 /// request starts clean.
 #[derive(Default)]
 pub struct ContextLoads {
@@ -17,6 +18,9 @@ pub struct ContextLoads {
     waiting: HashMap<usize, RevealedLines>,
     fetch_tasks: HashMap<usize, Task<()>>,
     syntax_tasks: HashMap<usize, Task<()>>,
+    /// The line Show in file scrolls to once its file shows the lines
+    /// revealed for it (at once, or when the text arrives).
+    scroll_after_reveal: Option<DiffLineRef>,
 }
 
 impl ContextLoads {
@@ -47,8 +51,21 @@ impl ContextLoads {
     /// Records why file `file`'s text cannot be shown; the lines asked for are dropped.
     pub fn fail(&mut self, file: usize, message: impl Into<gpui::SharedString>) {
         self.waiting.remove(&file);
+        self.take_scroll_after_reveal(file);
         self.loads
             .insert(file, FileTextLoad::Failed(message.into()));
+    }
+
+    /// Scrolls to `line` once its file shows the lines revealed for it,
+    /// replacing an earlier wish.
+    pub fn scroll_after_reveal(&mut self, line: DiffLineRef) {
+        self.scroll_after_reveal = Some(line);
+    }
+
+    /// The line to scroll to now that file `file` shows its revealed lines,
+    /// taken (asked once).
+    pub fn take_scroll_after_reveal(&mut self, file: usize) -> Option<DiffLineRef> {
+        self.scroll_after_reveal.take_if(|line| line.file == file)
     }
 
     /// Keeps the task coloring file `file`'s grown diff, replacing an older one.

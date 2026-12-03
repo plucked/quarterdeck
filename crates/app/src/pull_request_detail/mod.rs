@@ -112,6 +112,7 @@
 //! - `placed_card.rs`: `PlacedCard`, a card with the file and line it goes under.
 //! - `comment_placement.rs`: `CommentPlacement`, which line each card and the composer go under.
 //! - `diff_line_ref.rs`: `DiffLineRef`, one line of a loaded file's diff, by file, side and number.
+//! - `lines_to_reveal.rs`: `lines_to_reveal`, the hidden lines Show in file reveals for a card under the file header, with a few around them.
 //! - `card_place.rs`: `CardPlace`, whether a comment card's row sits under its line or under the file header.
 //! - `thread_label.rs`: `ThreadLabel`, what a GitHub conversation's card says about its lines: a file comment's linked lines, or the line of one the diff does not show.
 //! - `comment_range.rs`: `CommentRange`, the lines the comment being written is about.
@@ -160,7 +161,7 @@
 //! - `pull_request_actions.rs`: merging (also as admin), closing and deleting the branch on GitHub.
 //! - `action_panel_rendering.rs`: the side panel's Actions tab: Merge… and Close…, and the open panel.
 //! - `activity_rendering.rs`: the app-title activity LED, progress line and loading card.
-//! - `context_expansion.rs`: revealing unchanged lines around hunks: fetching the file's text, rebuilding its rows.
+//! - `context_expansion.rs`: revealing unchanged lines around hunks (the gap bars, and Show in file for a card under the file header): fetching the file's text, rebuilding its rows.
 //! - `fetch_file_text.rs`: gets a file's text after the change from the cache by blob SHA, else from GitHub.
 //! - `context_loads.rs`: `ContextLoads`, the file texts being fetched and their tasks.
 //! - `detail_mode.rs`: `DetailMode`, the summary, diff, guided review or brief in the main column.
@@ -281,6 +282,7 @@ mod large_diff_refolding;
 mod layer_request;
 mod line_counts;
 mod lines_label;
+mod lines_to_reveal;
 mod load_progress;
 mod loaded_file;
 mod local_note_actions;
