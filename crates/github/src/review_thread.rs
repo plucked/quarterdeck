@@ -1,4 +1,4 @@
-use crate::LineSide;
+use crate::{LineSide, ThreadSubjectType};
 
 /// A conversation on a pull request's diff, as GitHub keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -6,6 +6,10 @@ pub struct ReviewThread {
     /// GitHub's node id, for replies and resolving.
     pub id: String,
     pub path: String,
+    /// On lines or on the whole file. A file conversation's `side`, `line`
+    /// and `original_line` are GitHub's placeholders (right side, line 1),
+    /// not a place in the file.
+    pub subject_type: ThreadSubjectType,
     pub side: LineSide,
     /// The line in the current diff; `None` when the code moved on (outdated).
     pub line: Option<u32>,

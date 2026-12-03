@@ -373,6 +373,7 @@ fn conversation() -> ReviewThread {
     ReviewThread {
         id: "THREAD_1".into(),
         path: "src/widgets/gadget.rs".into(),
+        subject_type: qd_github::ThreadSubjectType::Line,
         side: LineSide::New,
         line: Some(2),
         start_line: None,

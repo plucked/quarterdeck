@@ -38,6 +38,7 @@ fn conversation(thread_id: &str, comment_prefix: &str, line: u32, urls: &[&str])
     ReviewThread {
         id: thread_id.into(),
         path: "src/widgets/gadget.rs".into(),
+        subject_type: qd_github::ThreadSubjectType::Line,
         side: LineSide::New,
         line: Some(line),
         start_line: None,

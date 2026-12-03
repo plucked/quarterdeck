@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use gpui::SharedString;
 use qd_cache::{NoteAnchor, NoteDestination, NoteId, ReviewNote, ReviewSummary};
-use qd_github::{PullRequestReviewState, ReviewEvent};
+use qd_github::{LineSide, PullRequestReviewState, ReviewEvent, ReviewThread, ThreadSubjectType};
 use qd_markdown::MarkdownDocument;
 
 use super::comment_card::CommentCard;
@@ -55,7 +55,7 @@ impl ReviewComments {
                         replies,
                     },
                     path: thread.path.clone(),
-                    anchor: thread.line.map(|line| (thread.side, line)),
+                    anchor: thread_anchor(thread),
                     start_line: thread.start_line,
                 });
             }
@@ -147,7 +147,68 @@ impl ReviewComments {
     }
 }
 
+/// The line a GitHub conversation sits under: its line on its side; none
+/// for an outdated one (its line is gone) and none for a conversation on the
+/// whole file, whose `line` 1 is GitHub's placeholder, not a line.
+fn thread_anchor(thread: &ReviewThread) -> Option<(LineSide, u32)> {
+    match thread.subject_type {
+        ThreadSubjectType::Line => thread.line.map(|line| (thread.side, line)),
+        ThreadSubjectType::File => None,
+    }
+}
+
 /// The document key of a note.
 pub fn note_key(id: NoteId) -> String {
     format!("note-{id:?}")
+}
+
+#[cfg(test)]
+mod tests {
+    use qd_github::{ThreadComment, ThreadPermissions};
+
+    use super::*;
+
+    /// A conversation of `subject_type` on line `line` of the new side of `a.rs`.
+    fn thread(id: &str, subject_type: ThreadSubjectType, line: Option<u32>) -> ReviewThread {
+        ReviewThread {
+            id: id.into(),
+            path: "a.rs".into(),
+            subject_type,
+            side: LineSide::New,
+            line,
+            start_line: None,
+            original_line: line,
+            is_resolved: false,
+            is_outdated: false,
+            permissions: ThreadPermissions::default(),
+            comments: Vec::<ThreadComment>::new(),
+        }
+    }
+
+    /// A file conversation reads back at GitHub's placeholder line 1; it is
+    /// never anchored there, so it shows under the file header, while a
+    /// line conversation on line 1 stays under that line.
+    #[test]
+    fn file_conversations_are_not_anchored_at_line_one() {
+        let comments = ReviewComments {
+            github: Some(PullRequestReviewState {
+                pull_request_node_id: "PR".into(),
+                viewer_login: "reader".into(),
+                viewer_is_author: false,
+                pending_review_id: None,
+                pending_review_commit: None,
+                threads: vec![
+                    thread("T_file", ThreadSubjectType::File, Some(1)),
+                    thread("T_line", ThreadSubjectType::Line, Some(1)),
+                ],
+            }),
+            ..ReviewComments::default()
+        };
+        let anchors: Vec<_> = comments
+            .cards(CommentScope::GitHubAndLocal)
+            .into_iter()
+            .map(|card| card.anchor)
+            .collect();
+        assert_eq!(anchors, [None, Some((LineSide::New, 1))]);
+    }
 }

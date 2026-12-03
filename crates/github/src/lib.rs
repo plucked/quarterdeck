@@ -53,6 +53,7 @@
 //! - `line_side.rs`: `LineSide`, the old or new side of a diff line.
 //! - `review_event.rs`: `ReviewEvent`, comment, approve or request changes.
 //! - `review_thread.rs`: `ReviewThread` and `ThreadComment`, a conversation on the diff.
+//! - `thread_subject_type.rs`: `ThreadSubjectType`, whether a conversation is on lines or on the whole file.
 //! - `pull_request_review_state.rs`: `PullRequestReviewState`, what a review starts from.
 //! - `review_submission.rs`: `ReviewSubmission`, a review to submit, and its parts.
 //! - `review_queries.rs`: the GraphQL texts of reviewing and their answers.
@@ -148,6 +149,7 @@ mod stack_membership;
 mod status_check;
 mod status_check_requests;
 mod status_checks_query;
+mod thread_subject_type;
 mod token_source;
 mod unified_diff;
 mod user;
@@ -203,6 +205,7 @@ pub use revision_check::RevisionCheck;
 pub use stack_layer::StackLayer;
 pub use stack_membership::StackMembership;
 pub use status_check::{CheckSource, StatusCheck};
+pub use thread_subject_type::ThreadSubjectType;
 pub use token_source::TokenSource;
 pub use user::User;
 pub use viewed_file_change::ViewedFileChange;

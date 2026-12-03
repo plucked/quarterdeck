@@ -2,7 +2,10 @@
 
 use serde::Deserialize;
 
-use crate::{LineSide, PullRequestReviewState, ReviewThread, ThreadComment, ThreadPermissions};
+use crate::{
+    LineSide, PullRequestReviewState, ReviewThread, ThreadComment, ThreadPermissions,
+    ThreadSubjectType,
+};
 
 /// The review state of one pull request: threads with their comments, the
 /// viewer, and the viewer's pending review (only its author sees one).
@@ -17,7 +20,7 @@ query ReviewState($owner: String!, $name: String!, $number: Int!, $cursor: Strin
       reviewThreads(first: 100, after: $cursor) {
         pageInfo { hasNextPage endCursor }
         nodes {
-          id path line startLine originalLine diffSide isResolved isOutdated
+          id path subjectType line startLine originalLine diffSide isResolved isOutdated
           viewerCanReply viewerCanResolve viewerCanUnresolve
           comments(first: 100) {
             pageInfo { hasNextPage endCursor }
@@ -231,6 +234,9 @@ struct IdNode {
 struct ThreadNode {
     id: String,
     path: String,
+    /// `LINE` or `FILE`; read as a line conversation when missing.
+    #[serde(default)]
+    subject_type: Option<String>,
     line: Option<u32>,
     start_line: Option<u32>,
     original_line: Option<u32>,
@@ -332,6 +338,7 @@ impl ThreadNode {
         ReviewThread {
             id: self.id,
             path: self.path,
+            subject_type: ThreadSubjectType::from_github(self.subject_type.as_deref()),
             side: LineSide::from_github(&self.diff_side),
             line: self.line,
             start_line: self.start_line,
@@ -445,6 +452,59 @@ mod tests {
         assert!(decode(r#"{"data":{"node":null}}"#).is_err());
         assert!(decode(r#"{"data":{"node":{}}}"#).is_err());
         assert!(PENDING_REVIEW_QUERY.contains("reviews(states: PENDING, first: 1)"));
+    }
+
+    /// A file conversation, as GitHub reads one back (recorded 2026-12-03,
+    /// node ids replaced): `subjectType: FILE` with the placeholder `line: 1`;
+    /// a line conversation beside it keeps `LINE`, and a thread read without
+    /// the field is a line conversation.
+    #[test]
+    fn reads_file_conversations_by_subject_type() {
+        let json = r#"{"data": {
+            "viewer": {"login": "reviewer"},
+            "repository": {"pullRequest": {
+                "id": "PR_node", "viewerDidAuthor": true,
+                "reviews": {"nodes": []},
+                "reviewThreads": {"nodes": [
+                    {"id": "T_file", "path": "README.md", "subjectType": "FILE",
+                     "line": 1, "startLine": null, "originalLine": 1, "diffSide": "RIGHT",
+                     "isResolved": false, "isOutdated": false,
+                     "viewerCanReply": true, "viewerCanResolve": true, "viewerCanUnresolve": false,
+                     "comments": {"nodes": [{
+                        "id": "C_file", "url": "https://github.com/octo/widgets/pull/3#discussion_r1",
+                        "body": "https://github.com/octo/widgets/blob/8d0e4d1b891fa68ae8b14a40765448f6627420fe/README.md#L100-L110\n\nProbe: file comment naming lines 100-110.",
+                        "createdAt": "2026-12-03T13:07:03Z", "viewerCanUpdate": true, "viewerCanDelete": true,
+                        "author": {"login": "reviewer"}, "pullRequestReview": {"state": "COMMENTED"}}]}},
+                    {"id": "T_line", "path": "README.md", "subjectType": "LINE",
+                     "line": 12, "startLine": 12, "originalLine": 12, "diffSide": "RIGHT",
+                     "isResolved": false, "isOutdated": false,
+                     "viewerCanReply": true, "viewerCanResolve": true, "viewerCanUnresolve": false,
+                     "comments": {"nodes": []}},
+                    {"id": "T_old", "path": "README.md",
+                     "line": 4, "startLine": null, "originalLine": 4, "diffSide": "LEFT",
+                     "isResolved": false, "isOutdated": false,
+                     "viewerCanReply": true, "viewerCanResolve": true, "viewerCanUnresolve": false,
+                     "comments": {"nodes": []}}
+                ]}
+            }}
+        }}"#;
+        let response: GraphQlResponse<ReviewStateData> = serde_json::from_str(json).unwrap();
+        let state = response.into_data().unwrap().into_state().unwrap();
+        let subjects: Vec<_> = state
+            .threads
+            .iter()
+            .map(|thread| thread.subject_type)
+            .collect();
+        assert_eq!(
+            subjects,
+            [
+                ThreadSubjectType::File,
+                ThreadSubjectType::Line,
+                ThreadSubjectType::Line
+            ]
+        );
+        assert_eq!(state.threads[0].line, Some(1));
+        assert!(REVIEW_STATE_QUERY.contains("subjectType"));
     }
 
     /// Threads read with their side, lines, permissions, comment links and pending comments.
