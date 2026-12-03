@@ -2,7 +2,7 @@
 //! the scenarios read back from it.
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use qd_cache::{PullRequestListKey, QueueTab};
+use qd_cache::{PinnedPullRequest, PullRequestListKey, QueueTab, ReviewQueueViewState};
 use qd_github::{PullRequest, PullRequestBranches, PullRequestState, RepoRef, User};
 
 use crate::app_commands::install_app_commands;
@@ -86,14 +86,70 @@ pub(super) fn queue_window_with(
     authored: &[PullRequest],
     opened: &[PullRequest],
 ) -> (Entity<ReviewQueue>, SharedCache, VisualTestContext) {
+    queue_window_from(
+        cx,
+        directory,
+        &QueueSetup {
+            authored,
+            opened,
+            ..QueueSetup::default()
+        },
+    )
+}
+
+/// What the cache and the saved UI state hold before a launch.
+#[derive(Default)]
+pub(super) struct QueueSetup<'setup> {
+    /// Mine.
+    pub authored: &'setup [PullRequest],
+    /// The Opened group.
+    pub opened: &'setup [PullRequest],
+    /// Pinned in this order, each with its cached row.
+    pub pinned: &'setup [PullRequest],
+    /// Pinned after those, without a cached row (as after Clear cache).
+    pub pins_without_rows: &'setup [PinnedPullRequest],
+    /// The queue's view state saved before the launch.
+    pub view: Option<ReviewQueueViewState>,
+}
+
+/// An offline queue over a cache holding `setup` and To review (gears#3
+/// "Gadget tray").
+pub(super) fn queue_window_from(
+    cx: &mut TestAppContext,
+    directory: &std::path::Path,
+    setup: &QueueSetup<'_>,
+) -> (Entity<ReviewQueue>, SharedCache, VisualTestContext) {
     // An isolated cache and UI state, without a GitHub client.
     let database = directory.join("cache");
     let recorder = UiStateRecorder::open(&database).unwrap();
     let cache = SharedCache::new(qd_cache::GitHubCache::open(&database).unwrap());
+
+    // The saved pins and view, as a previous session left them.
+    {
+        let store = recorder.shared_store();
+        let store = store.lock();
+        let pins: Vec<PinnedPullRequest> = setup
+            .pinned
+            .iter()
+            .map(|pinned| PinnedPullRequest {
+                id: pinned.id,
+                repo: pinned.repo.clone(),
+                number: pinned.number,
+            })
+            .chain(setup.pins_without_rows.iter().cloned())
+            .collect();
+        store.put_pinned_pull_requests(&pins).unwrap();
+        if let Some(view) = &setup.view {
+            store.put_review_queue_view_state(view).unwrap();
+        }
+    }
     {
         let mut cache = cache.lock();
         cache
-            .replace_list(PullRequestListKey::AUTHORED, authored)
+            .replace_list(PullRequestListKey::PINNED, setup.pinned)
+            .unwrap();
+        cache
+            .replace_list(PullRequestListKey::AUTHORED, setup.authored)
             .unwrap();
         cache
             .replace_list(
@@ -102,7 +158,7 @@ pub(super) fn queue_window_with(
             )
             .unwrap();
         cache
-            .replace_list(PullRequestListKey::OPENED, opened)
+            .replace_list(PullRequestListKey::OPENED, setup.opened)
             .unwrap();
     }
     let services = AppServices {
@@ -175,17 +231,13 @@ pub(super) fn field_text(queue: &Entity<ReviewQueue>, visual: &mut VisualTestCon
     })
 }
 
-/// The counts the three tabs show.
+/// The counts the four tabs show.
 pub(super) fn tab_counts(
     queue: &Entity<ReviewQueue>,
     visual: &mut VisualTestContext,
-) -> [usize; 3] {
+) -> [usize; 4] {
     queue.read_with(visual, |queue, _| {
-        [
-            queue.tab_count(QueueTab::Authored),
-            queue.tab_count(QueueTab::ReviewRequested),
-            queue.tab_count(QueueTab::Others),
-        ]
+        QueueTab::ALL.map(|tab| queue.tab_count(tab))
     })
 }
 

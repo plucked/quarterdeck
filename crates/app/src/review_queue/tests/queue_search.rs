@@ -27,10 +27,11 @@ fn typing_narrows_rows_and_counts_but_not_the_selection(cx: &mut TestAppContext)
     // Launch selected Mine's first; every row shows.
     assert_eq!(selection(&queue, &mut visual).0, Some(1));
     assert_eq!(shown_numbers(&queue, &mut visual), [7, 8, 1, 2]);
-    assert_eq!(tab_counts(&queue, &mut visual), [2, 1, 0]);
+    assert_eq!(tab_counts(&queue, &mut visual), [2, 1, 0, 0]);
 
-    // Typing goes nowhere until cmd-k focuses the field.
-    visual.simulate_input("sprocket");
+    // Typing goes nowhere until cmd-k focuses the field (a word without
+    // the queue's single keys, which would act on the review).
+    visual.simulate_input("widget");
     assert_eq!(field_text(&queue, &mut visual), "");
     visual.simulate_keystrokes("cmd-k");
     visual.simulate_input("sprocket");
@@ -38,7 +39,7 @@ fn typing_narrows_rows_and_counts_but_not_the_selection(cx: &mut TestAppContext)
 
     // Only the match shows; the counts say which tab has it; the selection stays.
     assert_eq!(shown_numbers(&queue, &mut visual), [2]);
-    assert_eq!(tab_counts(&queue, &mut visual), [1, 0, 0]);
+    assert_eq!(tab_counts(&queue, &mut visual), [1, 0, 0, 0]);
     assert_eq!(selection(&queue, &mut visual).0, Some(1));
     assert!(visual.debug_bounds("pull-request-title-1-line").is_some());
 
@@ -46,7 +47,7 @@ fn typing_narrows_rows_and_counts_but_not_the_selection(cx: &mut TestAppContext)
     visual.simulate_keystrokes("cmd-a backspace");
     visual.simulate_input("gadget");
     visual.run_until_parked();
-    assert_eq!(tab_counts(&queue, &mut visual), [1, 1, 0]);
+    assert_eq!(tab_counts(&queue, &mut visual), [1, 1, 0, 0]);
     assert_eq!(shown_numbers(&queue, &mut visual), [7, 8, 1]);
 }
 
@@ -64,7 +65,7 @@ fn escape_clears_then_leaves_the_field(cx: &mut TestAppContext) {
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     assert_eq!(field_text(&queue, &mut visual), "");
-    assert_eq!(tab_counts(&queue, &mut visual), [2, 1, 0]);
+    assert_eq!(tab_counts(&queue, &mut visual), [2, 1, 0, 0]);
 
     // The second leaves the field: typing no longer reaches it.
     visual.simulate_keystrokes("escape");
