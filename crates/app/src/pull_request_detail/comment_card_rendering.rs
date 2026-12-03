@@ -12,7 +12,7 @@ use super::post_report::PostReport;
 use super::pull_request_detail::PullRequestDetail;
 use super::review_comments::note_key;
 use super::single_comment_kind::SingleCommentKind;
-use super::thread_label::ThreadLabel;
+use super::thread_label::{ThreadLabel, outdated_badge};
 use super::thread_link::thread_link;
 use super::thread_resolution::ThreadResolution;
 use crate::avatar_images::Avatar;
@@ -336,13 +336,8 @@ impl PullRequestDetail {
         if thread.is_resolved {
             badges.push(render_badge("Resolved", theme::success()).into_any_element());
         }
-        if thread.is_outdated {
-            let original = thread
-                .original_line
-                .map_or_else(String::new, |line| format!(" (was line {line})"));
-            badges.push(
-                render_badge(format!("Outdated{original}"), theme::muted()).into_any_element(),
-            );
+        if let Some(outdated) = outdated_badge(thread) {
+            badges.push(render_badge(outdated, theme::muted()).into_any_element());
         }
 
         // The lines it is on, when the card does not sit under them.

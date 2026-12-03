@@ -41,6 +41,23 @@ impl ThreadLabel {
     }
 }
 
+/// The Outdated badge of `thread`, when GitHub says it is outdated: a
+/// conversation on lines names the line it was on (`Outdated (was line
+/// 12)`); one on the whole file says only `Outdated`, since its
+/// `original_line` is GitHub's placeholder 1 (its linked lines show in its
+/// label instead).
+pub fn outdated_badge(thread: &ReviewThread) -> Option<String> {
+    if !thread.is_outdated {
+        return None;
+    }
+    match (thread.subject_type, thread.original_line) {
+        (ThreadSubjectType::Line, Some(line)) => Some(format!("Outdated (was line {line})")),
+        (ThreadSubjectType::Line, None) | (ThreadSubjectType::File, _) => {
+            Some("Outdated".to_owned())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use qd_github::{LineSide, ThreadPermissions};
@@ -117,6 +134,25 @@ mod tests {
         assert_eq!(
             ThreadLabel::decide(&file, None, CardPlace::UnderHeader),
             ThreadLabel::FileComment(None)
+        );
+    }
+
+    /// An outdated line conversation names the line it was on; an outdated
+    /// file conversation says only Outdated (never GitHub's placeholder
+    /// line 1); a current one has no badge.
+    #[test]
+    fn outdated_badges_name_only_real_lines() {
+        assert_eq!(
+            outdated_badge(&thread(ThreadSubjectType::Line, Some(12), true)),
+            Some("Outdated (was line 12)".into())
+        );
+        assert_eq!(
+            outdated_badge(&thread(ThreadSubjectType::File, Some(1), true)),
+            Some("Outdated".into())
+        );
+        assert_eq!(
+            outdated_badge(&thread(ThreadSubjectType::Line, Some(12), false)),
+            None
         );
     }
 }

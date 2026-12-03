@@ -115,7 +115,7 @@
 //! - `lines_to_reveal.rs`: `lines_to_reveal`, the hidden lines Show in file reveals for a card under the file header, with a few around them.
 //! - `card_place.rs`: `CardPlace`, whether a comment card's row sits under its line or under the file header.
 //! - `card_reveal.rs`: `CardReveal`, what Show in file does for a card under the file header (its line, the lines to reveal), worked out for every card with the comment layout and after a reveal, so drawing only reads it.
-//! - `thread_label.rs`: `ThreadLabel`, what a GitHub conversation's card says about its lines: a file comment's linked lines, or the line of one the diff does not show.
+//! - `thread_label.rs`: `ThreadLabel`, what a GitHub conversation's card says about its lines: a file comment's linked lines, or the line of one the diff does not show; `outdated_badge`, its Outdated badge (with the line it was on for a line conversation only).
 //! - `comment_range.rs`: `CommentRange`, the lines the comment being written is about.
 //! - `patch_coverage.rs`: `PatchCoverage`, whether a comment's lines lie in one hunk of GitHub's patch or beyond it: the one decision every GitHub comment follows.
 //! - `file_comment_links.rs`: `FileCommentLinks`, the repository and shown commits a file comment's link to its lines is written and read back against.
