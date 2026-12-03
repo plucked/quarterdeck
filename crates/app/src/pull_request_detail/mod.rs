@@ -132,8 +132,8 @@
 //! - `single_post_activity.rs`: `SinglePostActivity`, whether a single comment is being posted, from the open editor or another.
 //! - `single_comment.rs`: `SingleComment`, the one comment or reply posted right away, and its request.
 //! - `single_comment_post.rs`: `SingleCommentPost`, a single comment on its way to GitHub, in a slot nothing else replaces, with the draft to keep should it fail.
-//! - `single_post_failure.rs`: `SinglePostFailure`, why a single comment was not posted (or may not have been), and `certainty`, a clear refusal or unclear.
-//! - `failure_certainty.rs`: `FailureCertainty`, whether GitHub may have stored a comment whose post failed.
+//! - `single_post_failure.rs`: `SinglePostFailure`, why a single comment was not posted (or may not have been), and `certainty`: refusals before sending, else `FailureCertainty::of` its error.
+//! - `failure_certainty.rs`: `FailureCertainty`, whether GitHub may have carried out a write whose request failed (a single comment, a review submission's part): `FailureCertainty::of(error)`, the one classification of a GitHub error as a clear refusal or unclear.
 //! - `read_after_failure.rs`: `ReadAfterFailure`, whether the conversations are read again after a failed single comment, gated, plainly or not at all.
 //! - `failed_post_check.rs`: `FailedPostCheck`, the re-read after an unclear failure, which Comment now waits for.
 //! - `post_report.rs`: `PostReport`, what the editor's line says about its Comment now: outcome, may-have-been-posted warning, and the check it waits for.
