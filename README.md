@@ -9,6 +9,8 @@ A fast native macOS app for reviewing GitHub pull requests: the ones you opened 
 - A small dot beside the app name shows when Quarterdeck is loading a pull request or coloring syntax. Hover over it to see the current step.
 - Your previous selection is restored when available. Otherwise, startup opens **Mine** and selects its first stack, or its first standalone pull request when there are no stacks.
 
+<!-- probe: temporary line 1 -->
+<!-- probe: temporary line 2 -->
 **Your review queue**
 - Three lists: **Mine** (pull requests you opened), **To review** (open PRs with a pending request for you personally, including repeat requests) and **Others** (everyone else's open pull requests in repositories you choose), with counts.
 - PRs are grouped by repository and stack. GitHub stacks and PRs linked by matching base and head branches share the same queue rows. A single chain reads straight down from base to tip. When a parent has multiple children, the rail forks and siblings align at the same depth. **To review** shows the whole stack when any layer needs your review. Other layers are dimmed and can still be opened. Only pending requests count toward the tab total. Groups fold, and stay folded across launches.
