@@ -51,6 +51,10 @@ pub struct ReviewPane {
     /// The re-read after a single comment's post failed unclearly, while it
     /// runs; Comment now waits for it.
     pub failed_post_check: Option<FailedPostCheck>,
+    /// The re-read after a review submission failed unclearly, while it
+    /// runs: Submit waits for it, since GitHub may hold more than it
+    /// confirmed and submitting again could post a comment twice.
+    pub failed_submission_check: bool,
     /// Single comments kept as drafts for a review that was not shown when
     /// their post failed (another pull request, or this one still loading),
     /// merged into the notes when a load of their scope lands. Kept through
@@ -92,6 +96,7 @@ impl Default for ReviewPane {
             submission: None,
             single_post: None,
             failed_post_check: None,
+            failed_submission_check: false,
             held_drafts: Vec::new(),
             copied_link: None,
             file_comment_drafts: HashSet::new(),

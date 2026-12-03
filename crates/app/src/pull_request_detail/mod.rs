@@ -145,7 +145,8 @@
 //! - `comment_editing.rs`: the comment editor: opening it on a line, a reply or an edit, saving and closing it.
 //! - `github_review_actions.rs`: the GitHub review: loading the conversations, editing them on GitHub, submitting.
 //! - `collected_submission.rs`: `CollectedSubmission`, the review to submit made from the drafts, each placed on its lines or its file.
-//! - `pending_review_on_github.rs`: `PendingReviewOnGitHub`, whether a failed submission left a pending review on GitHub, and the status line saying so.
+//! - `submission_progress.rs`: `SubmissionProgress`, what a review submission put on GitHub so far (a pending review it started, the comments taken into one).
+//! - `submission_failure.rs`: `SubmissionFailure`, how a review submission failed (refused, or unclear by `FailureCertainty::of`) with what it left on GitHub (`LeftOnGitHub`), and the status line saying so.
 //! - `local_note_actions.rs`: Claude session picker creation and the user's notes: adding, deleting, copying the local ones for an agent, finding one in the diff.
 //! - `side_panel_actions.rs`: the side panel's tab, the review's verdict, summary and comment destination.
 //! - `lines_label.rs`: `lines_label`, the lines a comment is about (`Line 42`, `Lines 40–42`).
@@ -293,7 +294,6 @@ mod parsed_description;
 mod patch_coverage;
 mod pending_brief;
 mod pending_guided_review;
-mod pending_review_on_github;
 mod place_in_file;
 mod placed_card;
 mod post_outcome;
@@ -351,6 +351,8 @@ mod stack_state;
 mod sticky_file_header;
 mod sticky_header_rendering;
 mod studio_request;
+mod submission_failure;
+mod submission_progress;
 mod summary_rendering;
 mod syntax_highlighting;
 mod thread_label;

@@ -93,7 +93,7 @@ pub(crate) fn submit_review_with(
     if state.pending_review_id.is_some()
         && state.pending_review_commit.as_deref() != Some(&submission.head_sha)
     {
-        return Err(graphql_error("The pending review belongs to another revision. Finish or discard it before submitting this review.".into()));
+        return Err(GitHubError::PendingReviewOfOtherRevision);
     }
 
     // The conversations, which leave the pending review the rest goes into.
@@ -538,7 +538,10 @@ mod tests {
             pending.pending_review_commit = commit;
             let answers = RecordedAnswers::new(&[]);
             let (result, parts) = submit(&answers, &pending, &submission);
-            assert!(result.unwrap_err().to_string().contains("another revision"));
+            assert!(matches!(
+                result,
+                Err(GitHubError::PendingReviewOfOtherRevision)
+            ));
             assert_eq!(parts, []);
             assert_eq!(answers.sent(), []);
         }

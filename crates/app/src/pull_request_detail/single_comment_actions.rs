@@ -1215,7 +1215,7 @@ mod tests {
         post_in_flight(&pane, visual);
         let is_submitting = visual.update(|_, app| {
             pane.update(app, |detail, cx| {
-                detail.submit_review(cx);
+                detail.submit_review_with(|_, _, _| panic!("submitted while posting"), cx);
                 detail.review().submission.is_some()
             })
         });

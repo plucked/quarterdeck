@@ -10,5 +10,6 @@ mod header;
 mod large_diffs;
 mod prompt_filter;
 mod queue_rails;
+mod review_submission;
 mod split_comments;
 mod thread_card;

@@ -73,6 +73,7 @@ impl FailureCertainty {
             | GitHubError::NotAPullRequest { .. }
             | GitHubError::NoFileText { .. }
             | GitHubError::TooManyViewedChanges { .. }
+            | GitHubError::PendingReviewOfOtherRevision
             | GitHubError::ThreadNotCreated { .. } => Self::NotPosted,
         }
     }
@@ -186,6 +187,7 @@ mod tests {
                 resource: "graphql",
                 resets_at: 0,
             },
+            GitHubError::PendingReviewOfOtherRevision,
             // `{"data": {"addPullRequestReviewThread": {"thread": null}}}`: no
             // error, yet nothing created (a line outside every hunk).
             GitHubError::ThreadNotCreated {

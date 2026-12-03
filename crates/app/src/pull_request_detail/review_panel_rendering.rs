@@ -85,10 +85,14 @@ impl PullRequestDetail {
         let verdict = self.render_verdict_switch(state, cx);
         let count = drafts.len();
         // While a submission runs the button says so and takes no clicks; nor
-        // while a single comment is on its way, which a submission could meet.
-        let is_submitting = self.review().submission.is_some();
-        let is_posting_single = self.review().single_post.is_some();
-        let submit_label = submit_button_label(is_submitting, is_posting_single, count);
+        // while a single comment is on its way, which a submission could meet,
+        // nor while the conversations are read after an unclear failure.
+        let wait = SubmitWait::of(
+            self.review().submission.is_some(),
+            self.review().single_post.is_some(),
+            self.review().failed_submission_check,
+        );
+        let submit_label = wait.label(count);
         div()
             .flex()
             .flex_col()
@@ -116,7 +120,7 @@ impl PullRequestDetail {
                 div().flex().justify_end().child(
                     Button::new("submit-review", submit_label)
                         .primary()
-                        .disabled(!can_submit || is_submitting || is_posting_single)
+                        .disabled(!can_submit || wait != SubmitWait::None)
                         .on_click(cx.listener(|detail, _, _, cx| detail.submit_review(cx))),
                 ),
             )
@@ -314,16 +318,41 @@ fn muted_line(text: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-/// The Submit review button's label: what a click submits, or why it takes
-/// no clicks now: the review is being submitted, or a single comment (of any
-/// pull request; its post outlives switching) is still on its way.
-fn submit_button_label(is_submitting: bool, is_posting_single: bool, count: usize) -> String {
-    match (is_submitting, is_posting_single, count) {
-        (true, _, _) => "Submitting…".to_owned(),
-        (false, true, _) => "Waiting for a comment to post…".to_owned(),
-        (false, false, 0) => "Submit review".to_owned(),
-        (false, false, 1) => "Submit review (1 comment)".to_owned(),
-        (false, false, _) => format!("Submit review ({count} comments)"),
+/// What the Submit review button waits for, if anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SubmitWait {
+    /// Nothing: it submits on a click.
+    None,
+    /// The review's submission is running.
+    Submitting,
+    /// A single comment (Comment now) is on its way.
+    CommentPosting,
+    /// The conversations are read again after a submission failed unclearly.
+    CheckingFailure,
+}
+
+impl SubmitWait {
+    /// Decides from what is in flight: a running submission first, then a
+    /// single comment's post, then the read after an unclear failure.
+    fn of(is_submitting: bool, is_posting_single: bool, is_checking_failure: bool) -> Self {
+        match (is_submitting, is_posting_single, is_checking_failure) {
+            (true, _, _) => Self::Submitting,
+            (false, true, _) => Self::CommentPosting,
+            (false, false, true) => Self::CheckingFailure,
+            (false, false, false) => Self::None,
+        }
+    }
+
+    /// The button's label: what a click submits (`count` drafts), or why it waits.
+    fn label(self, count: usize) -> String {
+        match (self, count) {
+            (Self::Submitting, _) => "Submitting…".to_owned(),
+            (Self::CommentPosting, _) => "Waiting for a comment to post…".to_owned(),
+            (Self::CheckingFailure, _) => "Checking what GitHub received…".to_owned(),
+            (Self::None, 0) => "Submit review".to_owned(),
+            (Self::None, 1) => "Submit review (1 comment)".to_owned(),
+            (Self::None, _) => format!("Submit review ({count} comments)"),
+        }
     }
 }
 
@@ -334,19 +363,20 @@ mod tests {
     /// The label says what a click submits, or why the button waits.
     #[test]
     fn submit_label_says_what_or_why_not() {
-        assert_eq!(submit_button_label(false, false, 0), "Submit review");
+        let label = |submitting, posting, checking, count| {
+            SubmitWait::of(submitting, posting, checking).label(count)
+        };
+        assert_eq!(label(false, false, false, 0), "Submit review");
+        assert_eq!(label(false, false, false, 1), "Submit review (1 comment)");
+        assert_eq!(label(false, false, false, 3), "Submit review (3 comments)");
         assert_eq!(
-            submit_button_label(false, false, 1),
-            "Submit review (1 comment)"
-        );
-        assert_eq!(
-            submit_button_label(false, false, 3),
-            "Submit review (3 comments)"
-        );
-        assert_eq!(
-            submit_button_label(false, true, 3),
+            label(false, true, true, 3),
             "Waiting for a comment to post…"
         );
-        assert_eq!(submit_button_label(true, true, 3), "Submitting…");
+        assert_eq!(label(true, true, true, 3), "Submitting…");
+        assert_eq!(
+            label(false, false, true, 3),
+            "Checking what GitHub received…"
+        );
     }
 }

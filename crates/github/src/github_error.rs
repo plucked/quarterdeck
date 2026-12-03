@@ -61,6 +61,13 @@ pub enum GitHubError {
     /// `None` for one on the whole file.
     #[error("GitHub did not create the comment on {path}{}: it answered without a conversation and without an error", line_wording(*line))]
     ThreadNotCreated { path: String, line: Option<u32> },
+    /// A review submission was refused before anything was sent: the
+    /// viewer's pending review on GitHub belongs to another commit than the
+    /// head the submission is pinned to, so its parts would mix revisions.
+    #[error(
+        "The pending review belongs to another revision. Finish or discard it before submitting this review."
+    )]
+    PendingReviewOfOtherRevision,
     /// The response body did not match the expected JSON shape.
     #[error("decode error: {0}")]
     Decode(#[from] serde_json::Error),

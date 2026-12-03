@@ -2,15 +2,18 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::Context;
 use qd_cache::{NoteDestination, ReviewNote, ReviewScope, ReviewSummary};
-use qd_github::{GitHubError, PullRequestReviewState, ReviewEvent, SubmittedPart};
+use qd_github::{
+    GitHubError, PullRequestReviewState, ReviewEvent, ReviewSubmission, SubmittedPart,
+};
 
 use super::collected_submission::CollectedSubmission;
 use super::detail_event::DetailEvent;
 use super::file_comment_links::FileCommentLinks;
 use super::operation_status::OperationStatus;
-use super::pending_review_on_github::PendingReviewOnGitHub;
 use super::pull_request_detail::PullRequestDetail;
 use super::review_target::ReviewTarget;
+use super::submission_failure::SubmissionFailure;
+use super::submission_progress::SubmissionProgress;
 use super::thread_resolution::ThreadResolution;
 use crate::avatar_images::AvatarImages;
 use crate::ui_state::{ReviewChange, UiStateRecorder};
@@ -105,6 +108,8 @@ impl PullRequestDetail {
             Err(error) => comments.github_error = Some(format!("{error:#}").into()),
         }
         self.finish_failed_post_check(is_read);
+        // A read, done or failed, ends Submit's wait after an unclear submission.
+        self.review_mut().failed_submission_check = false;
         self.remeasure_editor_row();
         cx.notify();
     }
@@ -182,12 +187,38 @@ impl PullRequestDetail {
     }
 
     /// Submits the GitHub review: the drafts and replies, the verdict and the
-    /// summary. Drafts GitHub took are dropped as it takes them, so a retry
-    /// after a failure does not post them twice. Does nothing while a
-    /// submission runs: its drafts are still there, and a second click would
-    /// post them as a second review.
+    /// summary, through the GitHub client (`submit_review_with`).
     pub(super) fn submit_review(&mut self, cx: &mut Context<Self>) {
-        if self.review().submission.is_some() {
+        let Ok(client) = self.services().github.clone() else {
+            return;
+        };
+        self.submit_review_with(
+            move |state, submission, on_submitted| {
+                client.submit_review(state, submission, on_submitted)
+            },
+            cx,
+        );
+    }
+
+    /// Submits the GitHub review through `submit` (the client, or a stand-in
+    /// in tests), off the main thread. Drafts GitHub took are dropped as it
+    /// takes them, so a retry after a failure does not post them twice. Does
+    /// nothing while a submission runs (its drafts are still there, and a
+    /// second click would post them as a second review), nor while the
+    /// conversations are read again after an unclear failure (GitHub may
+    /// hold more than it confirmed, which the read shows).
+    pub(super) fn submit_review_with(
+        &mut self,
+        submit: impl FnOnce(
+            &PullRequestReviewState,
+            &ReviewSubmission,
+            &mut dyn FnMut(SubmittedPart),
+        ) -> Result<(), GitHubError>
+        + Send
+        + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.review().submission.is_some() || self.review().failed_submission_check {
             return;
         }
         // A single comment on its way could meet the pending review a submission starts.
@@ -198,10 +229,7 @@ impl PullRequestDetail {
             cx.notify();
             return;
         }
-        let (Some(state), Ok(client)) = (
-            self.review().comments.github.clone(),
-            self.services().github.clone(),
-        ) else {
+        let Some(state) = self.review().comments.github.clone() else {
             return;
         };
         let Some(ReviewScope::PullRequest(pull_request_id)) = self.review_scope().cloned() else {
@@ -217,7 +245,6 @@ impl PullRequestDetail {
         else {
             return;
         };
-        let had_pending_review = state.pending_review_id.is_some();
         // GitHub refuses approving or requesting changes on one's own pull request.
         if state.viewer_is_author {
             submission.event = ReviewEvent::Comment;
@@ -229,22 +256,17 @@ impl PullRequestDetail {
             // Submit off the main thread, hearing which drafts GitHub took.
             let (taken_sender, mut taken) = mpsc::unbounded();
             let submitted = cx.background_executor().spawn(async move {
-                client.submit_review(&state, &submission, &mut |part| {
+                submit(&state, &submission, &mut |part| {
                     taken_sender.unbounded_send(part).ok();
                 })
             });
-            // A pending review begun earlier holds what GitHub takes from the start.
-            let mut pending_review = if had_pending_review {
-                PendingReviewOnGitHub::Holding
-            } else {
-                PendingReviewOnGitHub::None
-            };
+            // Only what this submission puts on GitHub counts: a pending
+            // review the viewer had before holds nothing of it yet.
+            let mut progress = SubmissionProgress::default();
             while let Some(part) = taken.next().await {
+                progress.record(part);
                 let id = match part {
-                    SubmittedPart::PendingReview => {
-                        pending_review = PendingReviewOnGitHub::Holding;
-                        None
-                    }
+                    SubmittedPart::PendingReview => None,
                     SubmittedPart::Thread(index) => thread_notes.get(index).copied(),
                     SubmittedPart::Reply(index) => reply_notes.get(index).copied(),
                 };
@@ -263,7 +285,7 @@ impl PullRequestDetail {
                     detail.finish_submission(
                         pull_request_id,
                         submitted,
-                        pending_review,
+                        progress,
                         &original_summary,
                         cx,
                     );
@@ -322,15 +344,16 @@ impl PullRequestDetail {
     }
 
     /// Takes in how the submission of pull request `pull_request_id`'s
-    /// review ended: its saved summary goes once submitted, and while that
-    /// pull request still shows, the review tab says how it went (a failure
-    /// with a pending review on GitHub says what it holds and what to do)
-    /// and the conversations are read again.
+    /// review ended, after `progress` (what it put on GitHub): its saved
+    /// summary goes once submitted, and while that pull request still shows,
+    /// the review tab says how it went (`SubmissionFailure::status`) and the
+    /// conversations are read again; after an unclear failure Submit waits
+    /// for that read, since GitHub may hold more than it confirmed.
     fn finish_submission(
         &mut self,
         pull_request_id: u64,
         submitted: Result<(), GitHubError>,
-        pending_review: PendingReviewOnGitHub,
+        progress: SubmissionProgress,
         original_summary: &ReviewSummary,
         cx: &mut Context<Self>,
     ) {
@@ -355,21 +378,34 @@ impl PullRequestDetail {
             return;
         }
 
-        // Say how it went and read the conversations again.
-        self.review_mut().status = match submitted {
-            Ok(()) if self.review().comments.summary != *original_summary => {
-                OperationStatus::Done("Review submitted. Your newer draft was kept.".into())
-            }
+        // Say how it went.
+        let (status, is_unclear) = match submitted {
+            Ok(()) if self.review().comments.summary != *original_summary => (
+                OperationStatus::Done("Review submitted. Your newer draft was kept.".into()),
+                false,
+            ),
             Ok(()) => {
                 self.review_mut().comments.summary = ReviewSummary::default();
                 if let Some(area) = self.review().summary_editor.clone() {
                     area.update(cx, |area, cx| area.set_text("", cx));
                 }
-                OperationStatus::Done("Review submitted.".into())
+                (OperationStatus::Done("Review submitted.".into()), false)
             }
-            Err(error) => OperationStatus::Failed(pending_review.failure_status(&error).into()),
+            Err(error) => {
+                let failure = SubmissionFailure::decide(&error, progress);
+                (
+                    OperationStatus::Failed(failure.status(&error).into()),
+                    failure.is_unclear(),
+                )
+            }
         };
-        self.load_github_review(cx);
+        self.review_mut().status = status;
+
+        // Read the conversations again; after an unclear failure Submit waits for it.
+        let is_reading = self.load_github_review(cx);
+        if is_reading && is_unclear {
+            self.review_mut().failed_submission_check = true;
+        }
         self.rebuild_rows_in_place();
         cx.notify();
     }
