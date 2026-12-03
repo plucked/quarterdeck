@@ -53,9 +53,12 @@ impl ReviewQueue {
         finished_at: &str,
         cx: &mut Context<Self>,
     ) {
-        // A read of the pins or the Opened group asked before this finish must not bring the old state back.
+        // A read of the pins, the Opened group or a layer asked before this finish must not bring the old state back.
         self.pinned_read.awaited.remove(&id);
         self.opened_read.drop_read_of(id);
+        if let Some(opening) = &mut self.opening_layer {
+            opening.record_finish(id, state, finished_at);
+        }
         // Every copy in memory, by id; the opened and pinned lists are saved when they hold one.
         let copies = self.fetched.mark_finished(id, state, finished_at);
         self.lists.mark_finished(id, state, finished_at);

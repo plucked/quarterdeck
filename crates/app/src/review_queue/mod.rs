@@ -14,7 +14,7 @@
 //! - `queue_selection.rs`: selecting a pull request, taking a direct read into the selection, restoring the saved selection, recording the view state.
 //! - `queue_trees.rs`: joins native memberships and repository-qualified branches, orders rows and resolves the selected path.
 //! - `queue_stacks.rs`: the listed stacks' layers (cached, checked with GitHub), opening a stack's combined review.
-//! - `layer_opening.rs`: opening a stack layer the detail asks for, fetched when it is in no list.
+//! - `layer_opening.rs`: opening a stack layer the detail asks for, fetched when it is in no list (`OpeningLayer`, which records the merges and closes done here while its fetch runs, so the answer never undoes them).
 //! - `queue_actions.rs`: the queue's action handlers (tabs, files, layers, panels).
 //! - `sidebar_rendering.rs`: renders the queue list, its tabs, its status line and repository headers.
 //! - `pull_request_row_rendering.rs`: renders a standalone, opened or pinned pull request's sidebar row (`name#12` in the flat lists).
