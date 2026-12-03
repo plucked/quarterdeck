@@ -1,6 +1,6 @@
 use gpui::{App, Context, EntityId, SharedString, Window};
 use qd_cache::{NoteAnchor, NoteDestination, ReviewNote, ReviewScope};
-use qd_github::{NewReviewThread, PullRequestRevision};
+use qd_github::{PullRequestRevision, ThreadLines};
 
 use super::comment_editor::{CommentEditor, EditorTarget};
 use super::comment_now::CommentNow;
@@ -217,13 +217,13 @@ impl PullRequestDetail {
             } => Ok(SingleComment::Thread {
                 pull_request_node_id,
                 head_sha: self.pinned_head(editor)?,
-                thread: NewReviewThread {
-                    path: draft.path.clone(),
+                path: draft.path.clone(),
+                lines: ThreadLines {
                     side: *side,
                     line: *line,
                     start_line: *start_line,
-                    body: draft.body.clone(),
                 },
+                body: draft.body.clone(),
             }),
             NoteAnchor::Reply { thread_id } => Ok(SingleComment::Reply {
                 pull_request_node_id,

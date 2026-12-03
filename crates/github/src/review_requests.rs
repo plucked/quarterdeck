@@ -1,15 +1,16 @@
 use std::time::Duration;
 
+use crate::github_client::JSON_MEDIA_TYPE;
 use crate::github_client::graphql_error;
 use crate::review_queries::{
     ADD_REPLY_MUTATION, ADD_REVIEW_MUTATION, DELETE_COMMENT_MUTATION, DELETE_REVIEW_MUTATION,
     IgnoredData, PENDING_REVIEW_QUERY, PendingReviewData, RESOLVE_THREAD_MUTATION,
     REVIEW_STATE_QUERY, ReviewStateData, UNRESOLVE_THREAD_MUTATION, UPDATE_COMMENT_MUTATION,
 };
-use crate::review_submitting::{new_review_variables, reply_variables, submit_review_with};
+use crate::review_submitting::{draft_thread, reply_variables, submit_review_with};
 use crate::{
-    GitHubClient, GitHubError, NewReviewThread, PullRequestReviewState, RepoRef, ReviewEvent,
-    ReviewSubmission, SubmittedPart,
+    GitHubClient, GitHubError, PullRequestReviewState, RepoRef, ReviewEvent, ReviewSubmission,
+    SubmittedPart, ThreadLines,
 };
 
 /// How long one request the reader waits on may take before it is given up,
@@ -60,22 +61,53 @@ impl GitHubClient {
         submit_review_with(self, state, submission, on_submitted)
     }
 
-    /// Posts one new conversation on its own, as GitHub's "Add single
-    /// comment" does: one request creating and submitting a review of event
-    /// `COMMENT` with an empty body that holds only `thread`, pinned to
-    /// `head_sha`, the displayed head. Nothing else of the viewer's goes with
-    /// it. GitHub refuses it while the viewer has a pending review. An
-    /// answer without GraphQL errors means GitHub took it. Given up after
-    /// 30 s; then GitHub may or may not have taken it.
+    /// Posts one new conversation on `lines` of `path` on its own, as
+    /// GitHub's "Add single comment" does: one request creating and
+    /// submitting a review of event `COMMENT` with an empty body that holds
+    /// only that conversation, pinned to `head_sha`, the displayed head.
+    /// Nothing else of the viewer's goes with it. GitHub refuses it while
+    /// the viewer has a pending review. An answer without GraphQL errors
+    /// means GitHub took it. Given up after 30 s; then GitHub may or may not
+    /// have taken it.
     pub fn add_single_comment(
         &self,
         pull_request_node_id: &str,
         head_sha: &str,
-        thread: &NewReviewThread,
+        path: &str,
+        lines: ThreadLines,
+        body: &str,
     ) -> Result<(), GitHubError> {
-        let variables = single_comment_variables(pull_request_node_id, head_sha, thread);
+        let variables = single_comment_variables(pull_request_node_id, head_sha, path, lines, body);
         let _: IgnoredData =
             self.graphql_within(ADD_REVIEW_MUTATION, &variables, INTERACTIVE_REQUEST_TIMEOUT)?;
+        Ok(())
+    }
+
+    /// Posts one comment on the whole of file `path` of pull request
+    /// `number` at once, pinned to `head_sha`, the displayed head: REST's
+    /// review comment with `subject_type: file` (GraphQL's batch takes no
+    /// file conversation, and a lone one needs a pending review). GitHub
+    /// shows it at once as a `COMMENTED` review of its own. One request
+    /// (API version 2022-11-28), given up after 30 s; then GitHub may or may
+    /// not have taken it. A refusal is [`GitHubError::Api`] with its 4xx
+    /// status (422 for what it cannot place).
+    pub fn add_single_file_comment(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+        head_sha: &str,
+        path: &str,
+        body: &str,
+    ) -> Result<(), GitHubError> {
+        let request = FileCommentRequest::new(repo, number, head_sha, path, body);
+        let post = self
+            .agent()
+            .post(&request.url)
+            .config()
+            .timeout_global(Some(INTERACTIVE_REQUEST_TIMEOUT))
+            .build();
+        let builder = self.with_headers(post, JSON_MEDIA_TYPE, None);
+        self.read_response(builder.send_json(&request.body)?, &mut |_| {})?;
         Ok(())
     }
 
@@ -149,21 +181,49 @@ impl GitHubClient {
     }
 }
 
-/// The variables of a review holding only `thread`, submitted at once as a
-/// comment with an empty body: GitHub's single comment.
+/// The variables of a review holding only a conversation on `lines` of
+/// `path`, submitted at once as a comment with an empty body: GitHub's
+/// single comment.
 fn single_comment_variables(
     pull_request_node_id: &str,
     head_sha: &str,
-    thread: &NewReviewThread,
+    path: &str,
+    lines: ThreadLines,
+    body: &str,
 ) -> serde_json::Value {
-    let submission = ReviewSubmission {
-        head_sha: head_sha.to_owned(),
-        event: ReviewEvent::Comment,
-        body: String::new(),
-        threads: vec![thread.clone()],
-        replies: vec![],
-    };
-    new_review_variables(pull_request_node_id, &submission, true)
+    serde_json::json!({
+        "pullRequestId": pull_request_node_id,
+        "commit": head_sha,
+        "threads": [draft_thread(path, lines, body)],
+        "event": ReviewEvent::Comment.as_github(),
+        "body": "",
+    })
+}
+
+/// REST's request for one comment on a whole file of a pull request,
+/// posted at once: where it goes and what it sends.
+struct FileCommentRequest {
+    /// `…/repos/{owner}/{repo}/pulls/{number}/comments`.
+    url: String,
+    /// `body`, `commit_id`, `path` and `subject_type: file`; no `line` or
+    /// `side`, which would make it a line comment GitHub cannot place.
+    body: serde_json::Value,
+}
+
+impl FileCommentRequest {
+    /// The request for a comment on `path` of pull request `number` of
+    /// `repo` with `body`, pinned to `head_sha`.
+    fn new(repo: &RepoRef, number: u64, head_sha: &str, path: &str, body: &str) -> Self {
+        Self {
+            url: format!("{}/pulls/{number}/comments", repo.api_url()),
+            body: serde_json::json!({
+                "body": body,
+                "commit_id": head_sha,
+                "path": path,
+                "subject_type": "file",
+            }),
+        }
+    }
 }
 
 fn collect_review_pages(
@@ -185,7 +245,8 @@ fn collect_review_pages(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::LineSide;
+    use crate::review_submitting::{Verdict, new_review_variables, pending_thread_variables};
+    use crate::{LineSide, NewReviewThread, NewThreadSubject};
 
     fn state() -> PullRequestReviewState {
         PullRequestReviewState {
@@ -202,14 +263,18 @@ mod tests {
     /// keeps its start line on the same side).
     #[test]
     fn single_comment_is_a_comment_review_of_exactly_its_thread() {
-        let thread = NewReviewThread {
-            path: "src/widgets/gadget.rs".into(),
+        let lines = ThreadLines {
             side: LineSide::New,
             line: 12,
             start_line: Some(10),
-            body: "```suggestion\nlet size = 2;\n```".into(),
         };
-        let variables = single_comment_variables("PR_node", "shown", &thread);
+        let variables = single_comment_variables(
+            "PR_node",
+            "shown",
+            "src/widgets/gadget.rs",
+            lines,
+            "```suggestion\nlet size = 2;\n```",
+        );
         assert_eq!(variables["pullRequestId"], "PR_node");
         assert_eq!(variables["commit"], "shown");
         assert_eq!(variables["event"], "COMMENT");
@@ -235,14 +300,18 @@ mod tests {
     /// added to a pending review, and the same commit as a new review.
     #[test]
     fn single_comment_matches_a_draft_at_submission() {
-        let thread = NewReviewThread {
-            path: "src/widgets/gadget.rs".into(),
+        let lines = ThreadLines {
             side: LineSide::Old,
             line: 8,
             start_line: Some(6),
+        };
+        let thread = NewReviewThread {
+            path: "src/widgets/gadget.rs".into(),
+            subject: NewThreadSubject::Lines(lines),
             body: "Why not keep this?".into(),
         };
-        let single = single_comment_variables("PR_node", "shown", &thread);
+        let single =
+            single_comment_variables("PR_node", "shown", &thread.path, lines, &thread.body);
         let submission = ReviewSubmission {
             head_sha: "shown".into(),
             event: ReviewEvent::Approve,
@@ -250,13 +319,13 @@ mod tests {
             threads: vec![thread.clone()],
             replies: vec![],
         };
-        for immediate in [true, false] {
-            let submitted = new_review_variables("PR_node", &submission, immediate);
+        for verdict in [Verdict::Now, Verdict::Later] {
+            let submitted = new_review_variables("PR_node", &submission, verdict);
             assert_eq!(single["threads"], submitted["threads"]);
             assert_eq!(single["commit"], submitted["commit"]);
             assert_eq!(single["pullRequestId"], submitted["pullRequestId"]);
         }
-        let pending = crate::review_submitting::pending_thread_variables("R_1", &thread);
+        let pending = pending_thread_variables("R_1", &thread.path, lines, &thread.body);
         for field in ["path", "body", "line", "side", "startLine", "startSide"] {
             assert_eq!(single["threads"][0][field], pending[field], "{field}");
         }
@@ -288,5 +357,73 @@ mod tests {
         .unwrap();
         assert_eq!(visits, [None, Some("page2".into())]);
         assert!(collect_review_pages(|_| Ok((state(), Some("stuck".into())))).is_err());
+    }
+
+    /// A single file comment is REST's review comment with `subject_type:
+    /// file`, pinned to the head, with no line or side: exactly the request
+    /// GitHub answered 201 to (recorded 2026-12-03).
+    #[test]
+    fn single_file_comment_is_a_rest_comment_on_the_file() {
+        let repo = RepoRef {
+            owner: "octo".into(),
+            name: "widgets".into(),
+        };
+        let body = "https://github.com/octo/widgets/blob/8d0e4d1b891fa68ae8b14a40765448f6627420fe/README.md#L100\n\nWhy?";
+        let request = FileCommentRequest::new(
+            &repo,
+            3,
+            "8d0e4d1b891fa68ae8b14a40765448f6627420fe",
+            "README.md",
+            body,
+        );
+        assert_eq!(
+            request.url,
+            "https://api.github.com/repos/octo/widgets/pulls/3/comments"
+        );
+        assert_eq!(
+            request.body,
+            serde_json::json!({
+                "body": body,
+                "commit_id": "8d0e4d1b891fa68ae8b14a40765448f6627420fe",
+                "path": "README.md",
+                "subject_type": "file",
+            })
+        );
+        assert_eq!(crate::github_client::API_VERSION, "2022-11-28");
+    }
+
+    /// GitHub's answers to a single file comment: 201 is taken; 422 (what it
+    /// answers for a line it cannot place, recorded 2026-12-03) is an API
+    /// error with its status and message.
+    #[test]
+    fn reads_the_answers_to_a_single_file_comment() {
+        use ureq::Body;
+        use ureq::http::Response;
+
+        let client = GitHubClient::new("unused");
+        let answer = |status: u16, json: &str| {
+            let response = Response::builder()
+                .status(status)
+                .body(Body::builder().reader(std::io::Cursor::new(json.as_bytes().to_vec())))
+                .unwrap();
+            client.read_response(response, &mut |_| {})
+        };
+        let created = answer(
+            201,
+            r#"{"id":1,"node_id":"PRRC_node","path":"README.md","subject_type":"file","diff_hunk":""}"#,
+        );
+        assert_eq!(created.unwrap().status, 201);
+        let refused = answer(
+            422,
+            r#"{"message":"Validation Failed","errors":[{"resource":"PullRequestReviewComment","code":"custom","field":"pull_request_review_thread.line","message":"could not be resolved"}],"status":"422"}"#,
+        );
+        assert!(matches!(
+            &refused,
+            Err(GitHubError::Api { status: 422, .. })
+        ));
+        assert_eq!(
+            refused.err().map(|error| error.to_string()).as_deref(),
+            Some("GitHub API returned 422: Validation Failed")
+        );
     }
 }

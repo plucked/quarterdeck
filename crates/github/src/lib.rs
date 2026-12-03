@@ -204,7 +204,9 @@ pub use reported_state::ReportedState;
 pub use resolve_token::resolve_token;
 pub use resolved_token::ResolvedToken;
 pub use review_event::ReviewEvent;
-pub use review_submission::{NewReviewThread, NewThreadReply, ReviewSubmission, SubmittedPart};
+pub use review_submission::{
+    NewReviewThread, NewThreadReply, NewThreadSubject, ReviewSubmission, SubmittedPart, ThreadLines,
+};
 pub use review_thread::{ReviewThread, ThreadComment, ThreadPermissions};
 pub use revision_check::RevisionCheck;
 pub use stack_layer::StackLayer;

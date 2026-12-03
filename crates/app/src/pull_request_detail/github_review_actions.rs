@@ -3,8 +3,8 @@ use futures::channel::mpsc;
 use gpui::Context;
 use qd_cache::{NoteAnchor, NoteDestination, NoteId, ReviewNote, ReviewScope, ReviewSummary};
 use qd_github::{
-    GitHubError, NewReviewThread, NewThreadReply, PullRequestReviewState, ReviewEvent,
-    ReviewSubmission, SubmittedPart,
+    GitHubError, NewReviewThread, NewThreadReply, NewThreadSubject, PullRequestReviewState,
+    ReviewEvent, ReviewSubmission, SubmittedPart, ThreadLines,
 };
 
 use super::detail_event::DetailEvent;
@@ -241,6 +241,7 @@ impl PullRequestDetail {
             });
             while let Some(part) = taken.next().await {
                 let id = match part {
+                    SubmittedPart::PendingReview => None,
                     SubmittedPart::Thread(index) => thread_notes.get(index).copied(),
                     SubmittedPart::Reply(index) => reply_notes.get(index).copied(),
                 };
@@ -340,9 +341,11 @@ impl PullRequestDetail {
                 } => {
                     threads.push(NewReviewThread {
                         path: note.path,
-                        side,
-                        line,
-                        start_line,
+                        subject: NewThreadSubject::Lines(ThreadLines {
+                            side,
+                            line,
+                            start_line,
+                        }),
                         body: note.body,
                     });
                     thread_notes.push(note.id);

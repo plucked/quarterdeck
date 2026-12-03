@@ -1,4 +1,4 @@
-use qd_github::{GitHubClient, NewReviewThread};
+use qd_github::{GitHubClient, ThreadLines};
 
 use super::single_post_failure::SinglePostFailure;
 
@@ -11,7 +11,9 @@ pub enum SingleComment {
     Thread {
         pull_request_node_id: String,
         head_sha: String,
-        thread: NewReviewThread,
+        path: String,
+        lines: ThreadLines,
+        body: String,
     },
     /// A reply to conversation `thread_id` of pull request
     /// `pull_request_node_id`, outside any review.
@@ -35,8 +37,10 @@ impl SingleComment {
             Self::Thread {
                 pull_request_node_id,
                 head_sha,
-                thread,
-            } => Ok(client.add_single_comment(pull_request_node_id, head_sha, thread)?),
+                path,
+                lines,
+                body,
+            } => Ok(client.add_single_comment(pull_request_node_id, head_sha, path, *lines, body)?),
             Self::Reply {
                 pull_request_node_id,
                 thread_id,

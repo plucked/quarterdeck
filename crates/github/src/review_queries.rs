@@ -71,6 +71,17 @@ mutation AddThread($reviewId: ID!, $path: String!, $body: String!, $line: Int!, 
 }
 ";
 
+/// Adds a conversation on a whole file to a pending review. GitHub takes
+/// file conversations only this way: the batch of `addPullRequestReview`
+/// (`DraftPullRequestReviewThread`) has no `subjectType`.
+pub(crate) const ADD_FILE_THREAD_MUTATION: &str = r"
+mutation AddFileThread($reviewId: ID!, $path: String!, $body: String!) {
+  addPullRequestReviewThread(input: {pullRequestReviewId: $reviewId, path: $path, body: $body, subjectType: FILE}) {
+    thread { id }
+  }
+}
+";
+
 /// Whether the viewer has a pending review on a pull request (only its
 /// author sees one), read right before a reply is posted on its own.
 pub(crate) const PENDING_REVIEW_QUERY: &str = r"
@@ -424,7 +435,7 @@ impl AddReviewData {
     }
 }
 
-/// The answer of [`ADD_THREAD_MUTATION`].
+/// The answer of [`ADD_THREAD_MUTATION`] and [`ADD_FILE_THREAD_MUTATION`].
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AddThreadData {
