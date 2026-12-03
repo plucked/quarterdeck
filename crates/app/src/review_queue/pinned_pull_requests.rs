@@ -66,6 +66,26 @@ impl QueueLists {
         true
     }
 
+    /// Takes `read`, a pinned pull request as a read of the pins brought
+    /// it, into its pin: not when a regular list holds it (the list's copy
+    /// is the one shown) or it is no longer pinned, and never undoing a
+    /// merge or, unless the read is newer, a close known here
+    /// ([`listed_copy`]: a read asked before a finish here can answer
+    /// after it). Whether the pin changed.
+    pub fn take_pinned_read(&mut self, read: &PullRequest) -> bool {
+        if self.find_by_id(read.id).is_some() {
+            return false;
+        }
+        let Some(pinned) = self.find_pinned(read.id) else {
+            return false;
+        };
+        let copy = listed_copy(pinned, read);
+        if &copy == pinned {
+            return false;
+        }
+        self.update_pinned(copy)
+    }
+
     /// Brings each pinned pull request a regular list holds (Mine, To
     /// review, reviewed, Others before its filters) up to that list's copy,
     /// a known merge or close kept ([`listed_copy`]): no request. Order
@@ -276,5 +296,56 @@ mod tests {
         assert_eq!(lists.pinned[2], pull_request(3));
         assert!(!lists.is_pin_placeholder(3));
         assert!(!lists.reconcile_pinned());
+    }
+
+    /// A read takes an unlisted pin (a placeholder too) in, but never
+    /// undoes a merge, nor a close unless it is newer; a listed or
+    /// unpinned one is left alone.
+    #[test]
+    fn a_read_never_undoes_a_finish_known_here() {
+        let mut lists = QueueLists::default();
+        lists.restore_pinned(
+            &[1, 2, 3, 4].map(|id| PinnedPullRequest {
+                id,
+                repo: RepoRef {
+                    owner: "octo".into(),
+                    name: "widgets".into(),
+                },
+                number: id,
+            }),
+            |pin| (pin.id != 4).then(|| pull_request(pin.id)),
+        );
+        lists.pinned[0].state = PullRequestState::Merged;
+        lists.pinned[0].updated_at = "t5".into();
+        lists.pinned[1].state = PullRequestState::Closed;
+        lists.pinned[1].updated_at = "t5".into();
+        lists.authored.push(pull_request(3));
+
+        // Answers asked before the finishes (open, t4), and a reopen after the close (t6).
+        let mut lagging = pull_request(1);
+        lagging.updated_at = "t4".into();
+        lagging.title = "Renamed".into();
+        assert!(lists.take_pinned_read(&lagging));
+        assert_eq!(
+            (lists.pinned[0].state, lists.pinned[0].updated_at.as_str()),
+            (PullRequestState::Merged, "t5")
+        );
+        assert_eq!(lists.pinned[0].title, "Renamed");
+        let mut stale = pull_request(2);
+        stale.updated_at = "t4".into();
+        assert!(!lists.take_pinned_read(&stale));
+        assert_eq!(lists.pinned[1].state, PullRequestState::Closed);
+        let mut reopened = pull_request(2);
+        reopened.updated_at = "t6".into();
+        assert!(lists.take_pinned_read(&reopened));
+        assert_eq!(lists.pinned[1].state, PullRequestState::Open);
+
+        // Listed, unpinned: nothing; the placeholder is read into place.
+        let mut listed = pull_request(3);
+        listed.title = "Elsewhere".into();
+        assert!(!lists.take_pinned_read(&listed));
+        assert!(!lists.take_pinned_read(&pull_request(9)));
+        assert!(lists.take_pinned_read(&pull_request(4)));
+        assert!(!lists.is_pin_placeholder(4));
     }
 }

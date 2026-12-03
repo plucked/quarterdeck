@@ -2,6 +2,7 @@
 //!
 //! Files:
 //! - `queue_window.rs`: the queue in a test window over an isolated cache, and what the scenarios read back.
+//! - `pinned_reads.rs`: what the read of the pins after a refresh brings in: never undoing a merge or close done here.
 //! - `queue_search.rs`: the search field: narrowing, counts, cmd-k, Escape, Return, "Open …" rows and the Opened group.
 //! - `row_references.rs`: what a row reads before its author: `name#12` in the flat lists (Opened, Pinned), owners when two share a name, `#12` under a header, a long name cropped with the number whole.
 //! - `pin_placeholders.rs`: pins not read yet (their cached row gone): never a "Show … in Pinned" target nor a selection, filled in by an open of their reference.
@@ -9,6 +10,7 @@
 
 mod pin_placeholders;
 mod pinned_pull_requests;
+mod pinned_reads;
 mod queue_search;
 mod queue_window;
 mod row_references;

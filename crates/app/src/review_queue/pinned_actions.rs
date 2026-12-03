@@ -5,6 +5,7 @@ use qd_cache::PullRequestListKey;
 use qd_github::{PullRequest, RepoRef};
 
 use super::ReviewQueue;
+use super::listed_copy::listed_copy;
 use super::pin_toggle::PinToggle;
 use super::read_pinned::{PinnedReading, read_pinned};
 use super::selection_origin::SelectionOrigin;
@@ -134,7 +135,8 @@ impl ReviewQueue {
     /// names (none a fetched list holds, none merged, nothing while GitHub
     /// asks to wait or without a client) on the background executor; the
     /// answer lands in [`Self::apply_pinned_reading`]. A later refresh's
-    /// read replaces one still running.
+    /// read replaces one still running. The pins read are awaited
+    /// (`pins_being_read`) until it lands.
     pub(super) fn reread_pins(&mut self, targets: Vec<PullRequest>, cx: &mut Context<Self>) {
         if targets.is_empty() {
             return;
@@ -142,11 +144,11 @@ impl ReviewQueue {
         let Ok(client) = self.services.github.clone() else {
             return;
         };
-        let cache = self.services.cache.clone();
+        self.pins_being_read = targets.iter().map(|target| target.id).collect();
         self.pinned_read_task = Some(cx.spawn(async move |queue, cx| {
             let reading = cx
                 .background_executor()
-                .spawn(async move { read_pinned(&client, &cache, &targets) })
+                .spawn(async move { read_pinned(&client, &targets) })
                 .await;
             queue
                 .update(cx, |queue, cx| queue.apply_pinned_reading(reading, cx))
@@ -154,12 +156,17 @@ impl ReviewQueue {
         }));
     }
 
-    /// Takes what reading the pins brought: each pull request read replaces
-    /// its pinned copy as GitHub has it (a direct read: its state as is),
-    /// unless it was unpinned or a list took it meanwhile; the selection
-    /// takes it when it is that one; a throttle holds the refresh schedule;
-    /// a failure keeps the last copy (stderr).
+    /// Takes what reading the pins brought: each pull request read that is
+    /// still awaited (a merge or close done here while the read ran takes
+    /// its pull request out) replaces its pinned copy, unless it was
+    /// unpinned or a list took it meanwhile, and never undoing a known
+    /// merge or, unless newer, a close (`QueueLists::take_pinned_read`);
+    /// the selection takes it by the same rule when it is that one; the
+    /// pinned rows are cached by the same rule (`save_pinned`). A throttle
+    /// holds the refresh schedule; a failure keeps the last copy (stderr).
     pub(super) fn apply_pinned_reading(&mut self, reading: PinnedReading, cx: &mut Context<Self>) {
+        // This read is over: nothing waits for it any more.
+        let awaited = std::mem::take(&mut self.pins_being_read);
         if let Some(wait) = reading.throttle.hold() {
             self.refresh_schedule.hold_until(Instant::now() + wait);
         }
@@ -167,26 +174,26 @@ impl ReviewQueue {
             eprintln!("pinned pull requests: keeping the last known: {error}");
         }
 
-        // The pinned copies no list holds take what was read.
+        // The pinned copies no list holds take what was read, a known finish kept.
         let mut is_changed = false;
-        for pull_request in reading.pull_requests {
-            let is_listed = self.fetched.find_by_id(pull_request.id).is_some();
-            let is_current = self
-                .fetched
-                .find_pinned(pull_request.id)
-                .is_some_and(|pinned| pinned == &pull_request);
-            if is_listed || is_current || !self.fetched.update_pinned(pull_request.clone()) {
+        let still_awaited = reading
+            .pull_requests
+            .into_iter()
+            .filter(|read| awaited.contains(&read.id));
+        for read in still_awaited {
+            if !self.fetched.take_pinned_read(&read) {
                 continue;
             }
             is_changed = true;
-            // The selection shows it too when it is that one.
-            if self
+            // The selection shows it too when it is that one, by the same rule.
+            let selected_copy = self
                 .selected
                 .as_ref()
-                .is_some_and(|selected| selected.id == pull_request.id)
-            {
+                .filter(|selected| selected.id == read.id)
+                .map(|selected| listed_copy(selected, &read));
+            if let Some(copy) = selected_copy {
                 let origin = self.selection_origin;
-                self.set_selected(Some(pull_request), origin, None, cx);
+                self.set_selected(Some(copy), origin, None, cx);
             }
         }
         if is_changed {

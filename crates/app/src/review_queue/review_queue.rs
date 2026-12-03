@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use gpui::{
@@ -155,6 +155,10 @@ pub struct ReviewQueue {
     pub(super) pinned_write_task: Option<Task<()>>,
     /// The read of the pins no list holds, after a refresh.
     pub(super) pinned_read_task: Option<Task<()>>,
+    /// The ids of the pins that read asks for, until it lands; a merge or
+    /// close done here meanwhile takes its id out, so the older answer is
+    /// not taken.
+    pub(super) pins_being_read: HashSet<u64>,
     /// Why the last pin was refused (the cap), until the pins change or
     /// another pull request is selected.
     pub(super) pin_notice: Option<SharedString>,
@@ -281,6 +285,7 @@ impl ReviewQueue {
             opened_write_task: None,
             pinned_write_task: None,
             pinned_read_task: None,
+            pins_being_read: HashSet::new(),
             pin_notice: None,
             collapsed: CollapsedGroups::from_saved(saved.folded_groups),
             search_collapsed: CollapsedGroups::default(),

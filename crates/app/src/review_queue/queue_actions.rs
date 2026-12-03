@@ -41,10 +41,10 @@ impl ReviewQueue {
     /// request was picked meanwhile (a merge is followed for minutes): pull
     /// request `id` takes the new state and `finished_at` as its
     /// `updated_at` wherever it is known (its rows, its Opened and pinned
-    /// copies (saved),
-    /// the selection when it is that one, its cached row), so the rows and
-    /// the header say Merged or Closed as the Actions panel does, and a
-    /// lagging list copy is never newer.
+    /// copies (saved), the selection when it is that one, its cached row),
+    /// so the rows and the header say Merged or Closed as the Actions panel
+    /// does, and a lagging list copy is never newer. A read of the pins in
+    /// flight no longer takes its answer for it.
     pub(super) fn on_pull_request_finished(
         &mut self,
         id: u64,
@@ -52,6 +52,8 @@ impl ReviewQueue {
         finished_at: &str,
         cx: &mut Context<Self>,
     ) {
+        // A read of the pins asked before this finish must not bring the old state back.
+        self.pins_being_read.remove(&id);
         // Every copy in memory, by id; the opened and pinned lists are saved when they hold one.
         let copies = self.fetched.mark_finished(id, state, finished_at);
         self.lists.mark_finished(id, state, finished_at);

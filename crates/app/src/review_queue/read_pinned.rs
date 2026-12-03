@@ -2,7 +2,6 @@ use qd_github::{GitHubClient, PullRequest, RepoRef};
 
 use super::refresh_throttle::RefreshThrottle;
 use crate::distinct_repositories::distinct_repositories;
-use crate::shared_cache::SharedCache;
 
 /// What reading the pins again brought: the pull requests read (each with
 /// its branches, review and stack, the known ones kept where GraphQL said
@@ -16,16 +15,15 @@ pub struct PinnedReading {
 /// Reads `targets` (pinned pull requests no fetched list holds, as known)
 /// again: each by repository and number (the issue, 1 core request), then
 /// the branches, viewer review and stack of those read, one GraphQL
-/// request per repository; caches each. A failed read keeps nothing of
-/// that pin (its last copy stays); once GitHub refuses requests the rest
-/// are not asked. A failed branch lookup keeps the known branches.
+/// request per repository. A failed read keeps nothing of that pin (its
+/// last copy stays); once GitHub refuses requests the rest are not asked.
+/// A failed branch lookup keeps the known branches. Nothing is cached
+/// here: the answer may be older than a merge or close done here while it
+/// was asked, so the queue decides what it keeps and caches that (as the
+/// pinned list, whose write never undoes a known merge or close).
 ///
 /// Blocking: runs on the background executor.
-pub fn read_pinned(
-    client: &GitHubClient,
-    cache: &SharedCache,
-    targets: &[PullRequest],
-) -> PinnedReading {
+pub fn read_pinned(client: &GitHubClient, targets: &[PullRequest]) -> PinnedReading {
     let mut reading = PinnedReading {
         pull_requests: Vec::new(),
         throttle: RefreshThrottle::NotThrottled,
@@ -79,15 +77,12 @@ pub fn read_pinned(
         }
     }
 
-    // What GraphQL did not tell stays as known; then each is cached.
+    // What GraphQL did not tell stays as known.
     for (mut pull_request, known) in read {
         if pull_request.branches.is_none() {
             pull_request.branches.clone_from(&known.branches);
             pull_request.stack.clone_from(&known.stack);
             pull_request.viewer_review = known.viewer_review;
-        }
-        if let Err(error) = cache.lock().put_pull_request(&pull_request) {
-            eprintln!("pinned pull request: not cached: {error:#}");
         }
         reading.pull_requests.push(pull_request);
     }
