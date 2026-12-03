@@ -45,7 +45,9 @@ impl BlockEdit {
     /// continuation of it: inside the block, though nothing on the line shows that. So when the
     /// change leaves the row below the last touched row lazy (a format applied above it), or the
     /// first touched row lazy under the row above (a format removed from the end of a block), a
-    /// blank line goes before it, carrying the container markers it does have. A prefix added to
+    /// blank line goes before it, carrying the container markers it does have. The row below is
+    /// checked in the text with the first row's blank line in it, so a blank line goes only
+    /// where the result would otherwise hold a lazy line. A prefix added to
     /// a row under a paragraph that the parser does not read as one (an empty `- ` is a setext
     /// underline there, an empty `1. ` plain text) gets a blank line above it too.
     pub(super) fn plan(
@@ -71,24 +73,34 @@ impl BlockEdit {
         // The blank lines that keep the touched rows apart from their neighbours. Every edit
         // lies within the touched rows, so the first row starts where it did, and the row below
         // the last one moved by the whole change in length.
-        let mut separators = Vec::new();
-        if let Some(line) = first_row_separator(source, &marked, &rich, rows.start, change) {
-            separators.push(Separator {
+        let above =
+            first_row_separator(source, &marked, &rich, rows.start, change).map(|line| Separator {
                 at: rows.start,
                 line,
                 boundary: BoundaryAtSeparator::MovesPast,
             });
-        }
         let next_row = (rows.end < source.len())
             .then(|| marked.len() - (source.len() - rows.end - 1))
             .filter(|next| !marked[*next..].starts_with('\n'));
-        if let Some(lazy) = next_row.and_then(|next| rich.blocks.lazy_line(next)) {
-            separators.push(Separator {
-                at: lazy.row,
-                line: blank_line(&marked[lazy.row..lazy.markers_end]),
+        // The row below is checked in the text as it will be: a blank line above the touched
+        // rows can end the block that row would trail in, so it needs none of its own then.
+        let below = next_row.and_then(|next| {
+            let line = match &above {
+                None => lazy_row_separator(&rich, &marked, next),
+                Some(above) => {
+                    let mut separated = marked.clone();
+                    separated.insert_str(above.at, &above.line);
+                    let parsed = RichDocument::parse(&separated);
+                    lazy_row_separator(&parsed, &separated, next + above.line.len())
+                }
+            }?;
+            Some(Separator {
+                at: next,
+                line,
                 boundary: BoundaryAtSeparator::StaysBefore,
-            });
-        }
+            })
+        });
+        let separators = above.into_iter().chain(below).collect::<Vec<_>>();
 
         // Insert them from the back, so earlier positions hold, and map the selection through
         // the marker edits, then the blank lines.
@@ -143,10 +155,7 @@ fn first_row_separator(
 ) -> Option<String> {
     match change {
         // Removed from the end of a block: the row would trail under the row above.
-        BlockChange::Removed => rich
-            .blocks
-            .lazy_line(row)
-            .map(|lazy| blank_line(&marked[lazy.row..lazy.markers_end])),
+        BlockChange::Removed => lazy_row_separator(rich, marked, row),
         // Added under a paragraph line but not read as a block of its own.
         BlockChange::Applied(format) => {
             let above = source[..row].strip_suffix('\n')?.rsplit('\n').next()?;
@@ -159,6 +168,14 @@ fn first_row_separator(
                 .then(|| "\n".to_owned())
         }
     }
+}
+
+/// The blank line that keeps the row starting at `row` of `text` (parsed as `rich`) out of the
+/// block above, when that row is a lazy line there.
+fn lazy_row_separator(rich: &RichDocument, text: &str, row: usize) -> Option<String> {
+    rich.blocks
+        .lazy_line(row)
+        .map(|lazy| blank_line(&text[lazy.row..lazy.markers_end]))
 }
 
 /// A blank line inside the containers whose markers a row carries (`>` for `> `), so it ends

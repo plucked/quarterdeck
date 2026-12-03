@@ -90,6 +90,55 @@ fn removed_blocks_leave_the_row_apart(cx: &mut TestAppContext) {
     }
 }
 
+/// Removing a format from a row that has a block above and an ordinary line below adds one
+/// blank line, above the row: the row and the line under it stay one paragraph. Pressing again
+/// puts the format back with the blank line the line below then needs; later presses switch
+/// between those two texts without adding more.
+#[gpui::test]
+fn removing_mid_block_adds_one_blank_line(cx: &mut TestAppContext) {
+    let (editor, visual) = composer(cx);
+    for (marked, format, [removed, reapplied, removed_again]) in [
+        (
+            "- a\n- |b\nc",
+            MarkdownFormat::Bullets,
+            ["- a\n\nb\nc", "- a\n\n- b\n\nc", "- a\n\nb\n\nc"],
+        ),
+        (
+            "> a\n> |b\nc",
+            MarkdownFormat::Quote,
+            ["> a\n\nb\nc", "> a\n\n> b\n\nc", "> a\n\nb\n\nc"],
+        ),
+        (
+            "> > a\n> |b\nc",
+            MarkdownFormat::Quote,
+            ["> > a\n\nb\nc", "> > a\n\n> b\n\nc", "> > a\n\nb\n\nc"],
+        ),
+    ] {
+        // The first press removes the format and separates the row from the block above.
+        assert_eq!(
+            press(&editor, visual, marked, format),
+            removed,
+            "{marked:?}"
+        );
+        // Further presses alternate, with the caret kept on the row.
+        let again = |visual: &mut VisualTestContext| {
+            editor.update(visual, |area, cx| {
+                format.apply(area, cx);
+                area.text().to_owned()
+            })
+        };
+        assert_eq!(again(visual), reapplied, "{marked:?}");
+        assert_eq!(again(visual), removed_again, "{marked:?}");
+        assert_eq!(again(visual), reapplied, "{marked:?}");
+        editor.update(visual, |area, _| {
+            assert_eq!(
+                area.text()[area.cursor_offset()..].chars().next(),
+                Some('b')
+            );
+        });
+    }
+}
+
 /// An empty list item under a paragraph would read as a setext underline (`- `) or as text
 /// (`1. `) until something is typed: it starts after a blank line. A checklist item is read
 /// as an item already and needs none.
