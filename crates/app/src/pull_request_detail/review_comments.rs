@@ -114,13 +114,22 @@ impl ReviewComments {
     ) {
         let threads = self.github.as_ref().map_or(&[][..], |state| &state.threads);
         self.file_comments = links.map_or_else(HashMap::new, |links| {
-            threads
+            // Only conversations on a whole file link lines; their files'
+            // previous names are looked up by name, the map built once.
+            let mut file_threads = threads
                 .iter()
+                .filter(|thread| thread.subject_type == ThreadSubjectType::File)
+                .peekable();
+            if file_threads.peek().is_none() {
+                return HashMap::new();
+            }
+            let previous_names: HashMap<&str, Option<&str>> = files
+                .iter()
+                .map(|loaded| (loaded.filename(), loaded.file.previous_filename.as_deref()))
+                .collect();
+            file_threads
                 .filter_map(|thread| {
-                    let previous_name = files
-                        .iter()
-                        .find(|loaded| loaded.filename() == thread.path)
-                        .and_then(|loaded| loaded.file.previous_filename.as_deref());
+                    let previous_name = previous_names.get(thread.path.as_str()).copied().flatten();
                     let linked = links.lines_of(thread, previous_name)?;
                     Some((thread.id.clone(), linked))
                 })

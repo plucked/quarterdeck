@@ -112,8 +112,8 @@ impl PullRequestDetail {
         if place != CardPlace::UnderHeader {
             return None;
         }
-        let (line, _) = self.card_lines_to_reveal(card)?;
-        let is_loading = self.context_loads().load_of(line.file) == Some(&FileTextLoad::Loading);
+        let file = self.card_lines_to_reveal(card)?.line.file;
+        let is_loading = self.context_loads().load_of(file) == Some(&FileTextLoad::Loading);
         let label = if is_loading {
             "Loading the file…"
         } else {

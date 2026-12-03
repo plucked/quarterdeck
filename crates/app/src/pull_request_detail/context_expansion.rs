@@ -4,10 +4,9 @@ use std::sync::Arc;
 use gpui::Context;
 use qd_diff::{GapPlace, SourceLines};
 
-use super::diff_line_ref::DiffLineRef;
+use super::card_reveal::CardReveal;
 use super::fetch_file_text::fetch_file_text;
 use super::highlighted_diff::HighlightedDiff;
-use super::lines_to_reveal::lines_to_reveal;
 use super::loaded_file::{FileContext, LoadedFile};
 use super::pull_request_detail::PullRequestDetail;
 use crate::diff_view::{FileTextLoad, GapPart};
@@ -43,7 +42,7 @@ impl PullRequestDetail {
     /// file's text first when it is not here (from the cache, else one
     /// request), then scrolls to the line the card sits under.
     pub(super) fn show_card_in_file(&mut self, card: usize, cx: &mut Context<Self>) {
-        let Some((line, lines)) = self.card_lines_to_reveal(card) else {
+        let Some(CardReveal { line, lines }) = self.card_lines_to_reveal(card).cloned() else {
             return;
         };
         self.context_loads_mut().scroll_after_reveal(line);
@@ -51,22 +50,10 @@ impl PullRequestDetail {
     }
 
     /// The line card `card` sits under and the lines Show in file reveals
-    /// for it; `None` when it has no line at the shown revision, or the
-    /// diff does not hide it ([`lines_to_reveal`]).
-    pub(super) fn card_lines_to_reveal(&self, card: usize) -> Option<(DiffLineRef, Range<u32>)> {
-        let placed = self.review().cards.get(card)?;
-        let (side, last) = placed.anchor?;
-        let file = self.file_of_path(&placed.path)?;
-        let first = placed.start_line.unwrap_or(last);
-        let lines = lines_to_reveal(&self.loaded_files()[file], side, first, last)?;
-        Some((
-            DiffLineRef {
-                file,
-                side,
-                line: last,
-            },
-            lines,
-        ))
+    /// for it, as worked out with the comment layout; `None` when it has no
+    /// line at the shown revision, or the diff does not hide it.
+    pub(super) fn card_lines_to_reveal(&self, card: usize) -> Option<&CardReveal> {
+        self.review().card_reveals.get(card)?.as_ref()
     }
 
     /// Reveals `lines` (new-side numbers, end excluded) of file `file`. The
@@ -170,6 +157,8 @@ impl PullRequestDetail {
             return;
         };
         *slot = expanded.clone();
+        // What the diff hides changed, and with it what Show in file offers.
+        self.refresh_card_reveals();
         self.rebuild_file_rows(file);
         self.color_file(file, expanded, cx);
 

@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use gpui::{Entity, Subscription, Task};
 use qd_cache::{NoteDestination, NoteId, ReviewNote};
 
+use super::card_reveal::CardReveal;
 use super::comment_editor::CommentEditor;
 use super::comment_placement::CommentPlacement;
 use super::copied_thread_link::CopiedThreadLink;
@@ -22,6 +23,9 @@ pub struct ReviewPane {
     pub comments: ReviewComments,
     /// The cards shown for the active destination, in placement order.
     pub cards: Vec<PlacedCard>,
+    /// What Show in file does for each card, by card index (`None`: nothing
+    /// to reveal), worked out with the cards and after a reveal.
+    pub card_reveals: Vec<Option<CardReveal>>,
     pub placement: CommentPlacement,
     /// Where new comments go on a single pull request (combined reviews are always local).
     pub destination: NoteDestination,
@@ -82,6 +86,7 @@ impl Default for ReviewPane {
         Self {
             comments: ReviewComments::default(),
             cards: Vec::new(),
+            card_reveals: Vec::new(),
             placement: CommentPlacement::default(),
             destination: NoteDestination::GitHub,
             editor: None,

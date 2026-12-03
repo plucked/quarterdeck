@@ -1,10 +1,14 @@
+use std::collections::HashMap;
+
 use qd_cache::NoteDestination;
 
+use super::card_reveal::CardReveal;
 use super::changed_files::ChangedFiles;
 use super::comment_editor::EditorTarget;
 use super::comment_placement::CommentPlacement;
 use super::comment_scope::CommentScope;
 use super::diff_line_ref::DiffLineRef;
+use super::loaded_file::LoadedFile;
 use super::operation_status::OperationStatus;
 use super::pull_request_detail::PullRequestDetail;
 use super::review_comments::ReviewComments;
@@ -57,11 +61,6 @@ impl PullRequestDetail {
             }),
             Some(_) | None => None,
         };
-        let files: Vec<String> = self
-            .loaded_files()
-            .iter()
-            .map(|loaded| loaded.filename().to_owned())
-            .collect();
         let scope = self.comment_scope();
         let file_comment_drafts = self
             .review()
@@ -80,11 +79,26 @@ impl PullRequestDetail {
         review.comments.refresh_documents();
         review.cards = review.comments.cards(scope);
         review.file_comment_drafts = file_comment_drafts;
+        // Each card's file is looked up by name once, for its place and its Show in file.
+        let file_index = file_index_by_name(loaded_files);
         review.placement = CommentPlacement::build(
             &review.cards,
-            |path| files.iter().position(|file| file == path),
+            |path| file_index.get(path).copied(),
             composer,
         );
+        review.card_reveals = CardReveal::of_cards(&review.cards, &file_index, loaded_files);
+    }
+
+    /// Works out again what Show in file does for each card, after revealed
+    /// lines changed what the diff hides.
+    pub(super) fn refresh_card_reveals(&mut self) {
+        let loaded_files = self
+            .changed_files
+            .as_ref()
+            .map_or(&[][..], ChangedFiles::loaded);
+        let file_index = file_index_by_name(loaded_files);
+        let review = &mut self.review;
+        review.card_reveals = CardReveal::of_cards(&review.cards, &file_index, loaded_files);
     }
 
     /// Resets the review after changing targets or completing a deferred reload.
@@ -102,4 +116,13 @@ impl PullRequestDetail {
         review.copied_link = None;
         review.drop_summary_editor();
     }
+}
+
+/// Each loaded file's index by its name.
+fn file_index_by_name(files: &[LoadedFile]) -> HashMap<&str, usize> {
+    files
+        .iter()
+        .enumerate()
+        .map(|(index, loaded)| (loaded.filename(), index))
+        .collect()
 }
