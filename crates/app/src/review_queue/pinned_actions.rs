@@ -5,6 +5,7 @@ use qd_cache::PullRequestListKey;
 use qd_github::{PullRequest, RepoRef};
 
 use super::ReviewQueue;
+use super::after_unpin::AfterUnpin;
 use super::listed_copy::listed_copy;
 use super::pin_storage::PinStorage;
 use super::pin_toggle::PinToggle;
@@ -67,7 +68,9 @@ impl ReviewQueue {
     /// [`PinToggle::decide`] says; at the cap nothing changes and the
     /// sidebar says to unpin one first. A pinned opened pull request leaves
     /// the Opened group (the Pinned tab shows it). The selection stays as
-    /// it is, also when it is the one unpinned. Saved. Nothing changes
+    /// it is, also when it is the one unpinned. An unpinned pull request no
+    /// tab shows goes first in the Opened group ([`AfterUnpin`]; a pin not
+    /// read yet just goes). Saved. Nothing changes
     /// when the saved pins could not be read at launch (the sidebar says so).
     fn toggle_pin_of(&mut self, pull_request: &PullRequest, cx: &mut Context<Self>) {
         // Saved pins that did not read are never overwritten: pinning is off this session.
@@ -79,8 +82,14 @@ impl ReviewQueue {
                 return;
             }
         }
+        // The pinned copy, as its row shows it, and whether it was read at all.
+        let id = pull_request.id;
+        let pinned = self.fetched.find_pinned(id).cloned();
+        let was_placeholder = self.fetched.is_pin_placeholder(id);
+
         // The pins live in `fetched` and `lists` alike (no rule or filter narrows them).
-        match self.fetched.toggle_pin(pull_request) {
+        let toggle = self.fetched.toggle_pin(pull_request);
+        match toggle {
             PinToggle::RefusedAtCap => {
                 self.pin_notice = Some(PinToggle::refusal_text().into());
                 cx.notify();
@@ -90,8 +99,20 @@ impl ReviewQueue {
         }
         self.pin_notice = None;
         // Pinned again (or let go), it is read again whatever GitHub answered before.
-        self.pinned_read.not_found.remove(&pull_request.id);
+        self.pinned_read.not_found.remove(&id);
         self.show_changed_pins(cx);
+
+        // Unpinned and shown by no tab: back in the Opened group, so it keeps a row.
+        let after_unpin = match (toggle, pinned) {
+            (PinToggle::Unpin, Some(pinned)) => Some((
+                AfterUnpin::decide(was_placeholder, self.shown_pull_requests().has_row(id)),
+                pinned,
+            )),
+            (PinToggle::Pin | PinToggle::Unpin | PinToggle::RefusedAtCap, _) => None,
+        };
+        if let Some((AfterUnpin::ToOpened, pinned)) = after_unpin {
+            self.change_opened(|lists| lists.add_opened(pinned.clone()), cx);
+        }
     }
 
     /// Fills the pin of `pull_request` (a pin not read yet, just fetched to

@@ -83,6 +83,7 @@
 //! - `pinned_read_state.rs`: `PinnedReadState`, the session's reading of the pins: the read in flight, the pins it awaits, those GitHub did not find.
 //! - `read_pinned.rs`: `read_pinned`, the blocking read of those pins and their branches, and `PinnedReading`, what it brought.
 //! - `pinned_actions.rs`: pinning and unpinning (a row's pin, `p`), saving the pins, the pins' read after a refresh.
+//! - `after_unpin.rs`: `AfterUnpin`, where an unpinned pull request goes (stays shown, back to Opened, gone when a placeholder).
 //! - `pin_button.rs`: a row's pin button and `PinMark`, whether its pull request is pinned.
 //! - `pinned_tab_rendering.rs`: renders a pin not read yet and the empty Pinned tab's hint.
 //! - `tests/`: scenario tests of the queue in a window (the search field, the Opened group, the pins).
@@ -93,6 +94,7 @@
 mod tests;
 
 mod activation_refresh;
+mod after_unpin;
 mod chip_marks;
 mod collapsed_groups;
 mod fetch_queue_lists;

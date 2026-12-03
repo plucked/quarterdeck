@@ -6,9 +6,9 @@ use qd_cache::{
 use qd_github::{PullRequest, PullRequestState};
 
 use super::queue_window::{
-    QueueSetup, cached_pinned, click, mine, opened_before, opened_ids, pinned_ids, pull_request,
-    queue_window_from, refresh_with, saved_pin_rows, saved_pins, selection, shown_numbers,
-    tab_counts, third_gadget,
+    QueueSetup, cached_opened, cached_pinned, click, mine, opened_before, opened_ids, pinned_ids,
+    pull_request, queue_window_from, refresh_with, saved_pin_rows, saved_pins, selection,
+    shown_numbers, tab_counts, third_gadget,
 };
 use crate::review_queue::pin_toggle::MAX_PINNED;
 use crate::review_queue::queue_row::QueueRow;
@@ -62,13 +62,13 @@ fn pins_from_a_row_and_with_p(cx: &mut TestAppContext) {
 }
 
 /// The Pinned tab says how to pin while nothing is; unpinning there takes
-/// the row out (saved), the others keep their order.
+/// the row out (saved), the others keep their order; one Mine shows stays
+/// in Mine, not the Opened group.
 #[gpui::test]
 fn unpins_from_the_tab(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
-    let mut merged = opened_before().remove(0);
-    merged.state = PullRequestState::Merged;
-    let pinned = [merged, third_gadget()];
+    let mut pinned = mine();
+    pinned.reverse();
     let (queue, cache, mut visual) = queue_window_from(
         cx,
         directory.path(),
@@ -80,19 +80,64 @@ fn unpins_from_the_tab(cx: &mut TestAppContext) {
     );
     visual.simulate_keystrokes("cmd-4");
     visual.run_until_parked();
-    assert_eq!(shown_numbers(&queue, &mut visual), [7, 9]);
+    assert_eq!(shown_numbers(&queue, &mut visual), [2, 1]);
 
-    // The merged #7 comes out; #9 stays.
-    click(&mut visual, "queue-pin-7");
-    assert_eq!(shown_numbers(&queue, &mut visual), [9]);
-    assert_eq!(cached_pinned(&cache), [9]);
-    assert_eq!(saved_pins(&mut visual), [9]);
+    // #2 comes out; #1 stays.
+    click(&mut visual, "queue-pin-2");
+    assert_eq!(shown_numbers(&queue, &mut visual), [1]);
+    assert_eq!(cached_pinned(&cache), [1]);
+    assert_eq!(saved_pins(&mut visual), [1]);
 
-    // The last one out: the hint shows.
-    click(&mut visual, "queue-pin-9");
+    // The last one out: the hint shows, and Mine still has both.
+    click(&mut visual, "queue-pin-1");
     let rows = queue.read_with(&visual, |queue, _| queue.rows().to_vec());
     assert_eq!(rows, [QueueRow::PinnedHint]);
     assert!(visual.debug_bounds("queue-pinned-hint").is_some());
+    assert_eq!(opened_ids(&queue, &mut visual), Vec::<u64>::new());
+}
+
+/// A pull request pinned from the Opened group and unpinned once no tab
+/// shows it goes back on top of the Opened group (saved), so it keeps a
+/// row after another one is selected; a pin not read yet just goes.
+#[gpui::test]
+fn unpinning_an_unshown_one_returns_it_to_opened(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let lost = PinnedPullRequest {
+        id: 5,
+        repo: third_gadget().repo,
+        number: 5,
+    };
+    let (queue, cache, mut visual) = queue_window_from(
+        cx,
+        directory.path(),
+        &QueueSetup {
+            authored: &mine(),
+            opened: &opened_before(),
+            pins_without_rows: &[lost],
+            ..QueueSetup::default()
+        },
+    );
+
+    // #8 pinned from the Opened group leaves it; selected in Pinned, then unpinned.
+    click(&mut visual, "queue-pin-8");
+    assert_eq!(opened_ids(&queue, &mut visual), [7]);
+    visual.simulate_keystrokes("cmd-4");
+    visual.run_until_parked();
+    click(&mut visual, "queue-pull-request-8");
+    click(&mut visual, "queue-pin-8");
+    assert_eq!(pinned_ids(&queue, &mut visual), [5]);
+    assert_eq!(opened_ids(&queue, &mut visual), [8, 7]);
+    assert_eq!(cached_opened(&cache), [8, 7]);
+
+    // Another selection: #8 keeps its Opened row.
+    click(&mut visual, "queue-pull-request-7");
+    assert_eq!(selection(&queue, &mut visual).0, Some(7));
+    assert_eq!(opened_ids(&queue, &mut visual), [8, 7]);
+
+    // The placeholder #5 unpinned: gone, not opened.
+    click(&mut visual, "queue-pin-5");
+    assert_eq!(pinned_ids(&queue, &mut visual), Vec::<u64>::new());
+    assert_eq!(opened_ids(&queue, &mut visual), [8, 7]);
 }
 
 /// Pinning an opened pull request (its pin beside the ×) moves it from
