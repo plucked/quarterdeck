@@ -125,7 +125,7 @@ impl Element for NumberFlow {
             return;
         };
         let style = numeric_style(window);
-        let height = window.line_height();
+        let height = style.line_height_in_pixels(window.rem_size());
         let mask = ContentMask {
             bounds: animation_bounds(bounds, frame, height),
         };
@@ -146,6 +146,7 @@ impl Element for NumberFlow {
                             paint_part(
                                 &digit,
                                 origin + point(px(0.), offset),
+                                height,
                                 cell.opacity,
                                 &style,
                                 window,
@@ -154,7 +155,7 @@ impl Element for NumberFlow {
                         }
                     });
                 } else {
-                    paint_part(&cell.text, origin, cell.opacity, &style, window, cx);
+                    paint_part(&cell.text, origin, height, cell.opacity, &style, window, cx);
                 }
             }
         });
@@ -280,6 +281,7 @@ fn numeric_style(window: &Window) -> TextStyle {
 fn paint_part(
     text: &str,
     origin: gpui::Point<Pixels>,
+    line_height: Pixels,
     opacity: f32,
     style: &TextStyle,
     window: &mut Window,
@@ -293,5 +295,5 @@ fn paint_part(
         &[run],
         None,
     );
-    line.paint(origin, window.line_height(), window, cx).ok();
+    line.paint(origin, line_height, window, cx).ok();
 }

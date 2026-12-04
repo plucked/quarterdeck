@@ -1,17 +1,16 @@
-use std::time::Duration;
-
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, Modifiers, Pixels, Render, TestAppContext,
-    VisualTestContext, Window, div, point, prelude::*, px, size,
+    AppContext as _, Context, Entity, IntoElement, Modifiers, Render, TestAppContext, Window, div,
+    prelude::*, px, size,
 };
 use qd_github::PullRequestBranches;
 
 use super::cached_review::{cached_services, pull_request};
 use crate::pull_request_detail::PullRequestDetail;
 
-/// A title wider than its available space fills the space before and during hover.
+/// A long title truncates inside its middle slot while the left-anchored mode
+/// tabs and right-aligned branch chip stay visible and static.
 #[gpui::test]
-fn long_title_uses_its_slot_at_rest_and_on_hover(cx: &mut TestAppContext) {
+fn long_title_truncates_inside_slot_without_hiding_tabs(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
     let services = cached_services(cx, directory.path());
     let mut request = pull_request(1, "version");
@@ -29,26 +28,23 @@ fn long_title_uses_its_slot_at_rest_and_on_hover(cx: &mut TestAppContext) {
             detail
         }))
     });
-    visual.simulate_resize(size(px(4200.), px(700.)));
-    visual.run_until_parked();
-    let full_width = visual
-        .debug_bounds("pull-request-title-1-line")
-        .unwrap()
-        .size
-        .width;
     visual.simulate_resize(size(px(1000.), px(700.)));
     visual.run_until_parked();
-    let preview = visual.debug_bounds("pull-request-title-1-line").unwrap();
-    let slot = visual.debug_bounds("review-header-title-space").unwrap();
-    assert_eq!(preview.size.width, slot.size.width);
 
-    visual.simulate_mouse_move(preview.center(), None, Modifiers::none());
-    finish_hover_animation(visual);
-    let expanded = visual.debug_bounds("pull-request-title-1-line").unwrap();
-    let expanded_slot = visual.debug_bounds("review-header-title-space").unwrap();
-    assert!(expanded.size.width > preview.size.width);
-    assert_eq!(expanded.size.width, full_width);
-    assert!(expanded.size.width <= expanded_slot.size.width);
+    let tabs = visual.debug_bounds("review-header-tabs").unwrap();
+    let slot = visual.debug_bounds("review-header-title-space").unwrap();
+    let title = visual.debug_bounds("pull-request-title-1-line").unwrap();
+    let branch = visual.debug_bounds("pull-request-branch-preview").unwrap();
+
+    assert!(tabs.size.width > px(0.));
+    assert!(tabs.right() < slot.left());
+    assert!(title.right() <= slot.right());
+    assert!(slot.right() < branch.left());
+
+    // Hovering the title leaves the static slim header layout unchanged.
+    visual.simulate_mouse_move(title.center(), None, Modifiers::none());
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds("review-header-tabs"), Some(tabs));
 }
 
 /// Gives the detail pane the same width constraint as the real review window.
@@ -60,9 +56,9 @@ impl Render for HeaderTestView {
     }
 }
 
-/// Hovering either field frees the tabs' width, and clicking the title opens the pull request.
+/// Clicking the pull request title opens it on GitHub and the branch chip stays visible.
 #[gpui::test]
-fn header_fields_expand_and_restore_the_tabs(cx: &mut TestAppContext) {
+fn slim_header_opens_pull_request_on_title_click(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
     let services = cached_services(cx, directory.path());
     let url = "https://github.com/owner/repo/pull/1";
@@ -79,54 +75,11 @@ fn header_fields_expand_and_restore_the_tabs(cx: &mut TestAppContext) {
         detail
     });
     visual.run_until_parked();
-    let preview = visual.debug_bounds("pull-request-title-link").unwrap();
-    let tabs = visual.debug_bounds("review-header-tabs").unwrap();
 
-    // The short title already fits, so any extra width comes from the byline.
-    visual.simulate_mouse_move(preview.center(), None, Modifiers::none());
-    finish_hover_animation(visual);
-    let expanded = visual.debug_bounds("pull-request-title-link").unwrap();
-    assert!(expanded.size.width > preview.size.width);
-    assert_eq!(
-        visual
-            .debug_bounds("review-header-tabs")
-            .unwrap()
-            .size
-            .width,
-        Pixels::ZERO
-    );
-
-    visual.simulate_click(preview.center(), Modifiers::none());
-    assert_eq!(visual.opened_url().as_deref(), Some(url));
-
-    // Leaving the header restores the tabs before the branch takes their space.
-    visual.simulate_mouse_move(point(px(1.), px(100.)), None, Modifiers::none());
-    finish_hover_animation(visual);
-    assert_eq!(visual.debug_bounds("review-header-tabs"), Some(tabs));
-
+    let title_link = visual.debug_bounds("pull-request-title-link").unwrap();
     let branch = visual.debug_bounds("pull-request-branch-preview").unwrap();
-    visual.simulate_mouse_move(branch.center(), None, Modifiers::none());
-    finish_hover_animation(visual);
-    assert!(
-        visual
-            .debug_bounds("pull-request-branch-preview")
-            .unwrap()
-            .size
-            .width
-            > branch.size.width
-    );
-    assert_eq!(
-        visual
-            .debug_bounds("review-header-tabs")
-            .unwrap()
-            .size
-            .width,
-        Pixels::ZERO
-    );
-}
+    assert!(branch.size.width > px(0.));
 
-/// Draws the settled end of the hover animation.
-fn finish_hover_animation(visual: &mut VisualTestContext) {
-    std::thread::sleep(Duration::from_millis(250));
-    visual.update(|window, app| window.draw(app).clear());
+    visual.simulate_click(title_link.center(), Modifiers::none());
+    assert_eq!(visual.opened_url().as_deref(), Some(url));
 }

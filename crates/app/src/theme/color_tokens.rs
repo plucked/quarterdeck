@@ -79,6 +79,44 @@ color_tokens! {
     /// A merged pull request's ring and mark in the sidebar (the palette's
     /// keyword color, GitHub's purple in most themes).
     merged,
+    /// Active tab pill background (`mix(surface, accent, 0.12)`).
+    pill_active_bg,
+    /// Active tab pill border (`mix(border_strong, accent, 0.32)`).
+    pill_active_border,
+    /// Stack card outer border (`mix(border, accent, 0.28)`).
+    stack_border,
+    /// Stack card header background (`mix(panel, accent, 0.09)`).
+    stack_header_bg,
+    /// Stack card header bottom border (`mix(border, accent, 0.26)`).
+    stack_header_border,
+    /// Soft interior row divider inside grouped cards (`border` at 50% opacity).
+    card_divider,
+    /// Grouped card header strip background (`mix(panel, sidebar, 0.16)`).
+    card_header_bg,
+    /// Grouped card header bottom border (`border` at 60% opacity).
+    card_header_border,
+    /// Calm open pull request status dot (`mix(success, muted, 0.48)`).
+    open_dot,
+    /// Legible draft pull request title (`mix(text, muted, 0.28)`).
+    draft_title,
+    /// Secondary branch metadata on card surfaces (`mix(muted, subtle, 0.32)`).
+    branch_meta,
+    /// High-contrast metadata text on selected rows (`text` at 82% opacity).
+    selected_meta,
+    /// Inline Code search scope pill fill (`mix(panel, accent, 0.14)`).
+    scope_code_bg,
+    /// Inline Code search scope pill border (`mix(border_strong, accent, 0.35)`).
+    scope_code_border,
+    /// Active Approve verdict pill fill (`mix(surface, success, 0.16)`).
+    verdict_approve_bg,
+    /// Active Approve verdict pill border (`mix(border_strong, success, 0.45)`).
+    verdict_approve_border,
+    /// Active Request changes verdict pill fill (`mix(surface, danger, 0.16)`).
+    verdict_changes_bg,
+    /// Active Request changes verdict pill border (`mix(border_strong, danger, 0.45)`).
+    verdict_changes_border,
+    /// Subtle destructive hover tint (`danger` at 15% opacity).
+    danger_hover_bg,
 }
 
 /// The color of a syntax token of `kind`.

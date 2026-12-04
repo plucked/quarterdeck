@@ -48,6 +48,13 @@ impl PullRequestDetail {
     /// Contents are loaded lazily when that scope has a query, and reused for subsequent queries.
     pub(super) fn set_file_search_scope(&mut self, scope: SearchScope, cx: &mut Context<Self>) {
         self.file_tree.search.scope = scope;
+        let placeholder = match scope {
+            SearchScope::Paths => "Filter files…",
+            SearchScope::Contents => "Search code…",
+        };
+        self.focus_drawer
+            .input
+            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         self.schedule_file_search(cx);
         cx.notify();
     }

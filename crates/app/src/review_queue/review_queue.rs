@@ -54,7 +54,7 @@ const QUEUE_LIST_OVERDRAW: f32 = 300.;
 /// Clears the native window buttons when the app toolbar is hidden.
 const FOCUS_WINDOW_INSET: f32 = 32.;
 /// What the empty search field says.
-const SEARCH_PLACEHOLDER: &str = "Search pull requests";
+const SEARCH_PLACEHOLDER: &str = "Filter queue… (⌘K)";
 
 /// Which folds the sidebar's rows follow.
 #[derive(Clone, Copy)]
@@ -256,7 +256,7 @@ impl ReviewQueue {
         });
 
         // The search field above the rows narrows every tab as it is typed in.
-        let search_input = cx.new(|cx| TextArea::single_line(SEARCH_PLACEHOLDER, cx));
+        let search_input = cx.new(|cx| TextArea::single_line_frameless(SEARCH_PLACEHOLDER, cx));
         let search_subscription = cx.subscribe_in(
             &search_input,
             window,
@@ -811,7 +811,7 @@ impl Render for ReviewQueue {
                         !focus_mode && self.sidebar_visibility == PanelVisibility::Shown,
                         |panes| {
                             panes
-                                .child(self.render_sidebar(cx))
+                                .child(self.render_sidebar(window, cx))
                                 .child(self.render_sidebar_handle(cx))
                         },
                     )

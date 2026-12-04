@@ -33,6 +33,15 @@ const DOUBLE_CLICK: usize = 2;
 /// Enough room to start a multi-line review without resizing on every keystroke.
 const COMMENT_BODY_MIN_HEIGHT: f32 = 80.;
 
+/// Visual chrome around a [`TextArea`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TextAreaChrome {
+    /// Standard bordered input box.
+    Bordered,
+    /// No outer frame; embedded inside a custom search bar.
+    Frameless,
+}
+
 /// A plain-text editor, multiline or a field of one line. The owner creates
 /// it with `cx.new(|cx| TextArea::new(placeholder, cx))` (or
 /// [`TextArea::single_line`]), renders the entity, focuses it, subscribes to
@@ -60,6 +69,7 @@ pub struct TextArea {
     pub(super) last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
     pub(super) secret: bool,
+    chrome: TextAreaChrome,
     pub(super) markdown: MarkdownEditorState,
 }
 
@@ -99,6 +109,18 @@ impl TextArea {
         Self::with_line_mode(placeholder, LineMode::SingleLine, cx)
     }
 
+    /// A frameless single-line input for embedding inside custom search bars
+    /// that supply their own border, background, and leading/trailing icons.
+    pub fn single_line_frameless(
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            chrome: TextAreaChrome::Frameless,
+            ..Self::single_line(placeholder, cx)
+        }
+    }
+
     pub fn password(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         Self {
             secret: true,
@@ -133,6 +155,7 @@ impl TextArea {
             last_bounds: None,
             is_selecting: false,
             secret: false,
+            chrome: TextAreaChrome::Bordered,
             markdown: MarkdownEditorState::default(),
         }
     }
@@ -149,6 +172,16 @@ impl TextArea {
 
     pub(super) fn placeholder(&self) -> &SharedString {
         &self.placeholder
+    }
+
+    /// Updates the placeholder shown while the field is empty.
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.placeholder = placeholder.into();
+        cx.notify();
     }
 
     /// Replaces the whole text, with the caret at its end (in a
@@ -683,7 +716,12 @@ impl Render for TextArea {
             .min_w_0()
             .map(|body| {
                 if self.comment_history.is_some() {
-                    body.px_3().py_2().min_h(gpui::px(COMMENT_BODY_MIN_HEIGHT))
+                    body.px_3()
+                        .py_2()
+                        .min_h(gpui::px(COMMENT_BODY_MIN_HEIGHT))
+                        .text_sm()
+                } else if self.chrome == TextAreaChrome::Frameless {
+                    body.text_xs().line_height(gpui::px(16.))
                 } else {
                     body.px_2()
                         .py_1p5()
@@ -691,9 +729,9 @@ impl Render for TextArea {
                         .border_1()
                         .border_color(theme::border())
                         .bg(theme::background())
+                        .text_sm()
                 }
             })
-            .text_sm()
             .child(TextAreaElement::new(cx.entity()))
     }
 }
@@ -710,5 +748,41 @@ mod password_tests {
             assert_eq!(area.text(), "ghp_éx");
             assert_eq!(area.cursor_offset(), area.displayed_text().len());
         });
+    }
+
+    struct SearchBarHarness(gpui::Entity<TextArea>);
+
+    impl Render for SearchBarHarness {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .text_sm()
+                .child(
+                    div()
+                        .debug_selector(|| "search-bar-outer".into())
+                        .flex()
+                        .items_center()
+                        .h(gpui::px(28.))
+                        .border_1()
+                        .child(
+                            div()
+                                .debug_selector(|| "search-bar-input".into())
+                                .flex_1()
+                                .min_w_0()
+                                .child(self.0.clone()),
+                        ),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn frameless_single_line_centers_vertically_in_search_bar(cx: &mut gpui::TestAppContext) {
+        let (_, visual) = cx.add_window_view(|_, cx| {
+            SearchBarHarness(cx.new(|cx| TextArea::single_line_frameless("Filter…", cx)))
+        });
+        visual.run_until_parked();
+        let outer = visual.debug_bounds("search-bar-outer").unwrap();
+        let input = visual.debug_bounds("search-bar-input").unwrap();
+        assert_eq!(input.size.height, gpui::px(16.));
+        assert_eq!(input.center().y, outer.center().y);
     }
 }

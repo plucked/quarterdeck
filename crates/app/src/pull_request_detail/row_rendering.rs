@@ -49,7 +49,7 @@ impl Render for PullRequestDetail {
             .min_w_0()
             .h_full()
             .when(!self.is_focus_mode(), |column| {
-                column.children(self.render_sticky_header(window, cx))
+                column.children(self.render_sticky_header(cx))
             })
             .child(
                 div()
@@ -77,7 +77,7 @@ impl Render for PullRequestDetail {
             .child(main_column)
             .when(shows_side_panel, |pane| {
                 pane.child(self.render_side_panel_handle(cx))
-                    .child(self.render_side_panel(cx))
+                    .child(self.render_side_panel(window, cx))
             })
     }
 }

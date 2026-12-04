@@ -1,4 +1,4 @@
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, list, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, list, prelude::*, px};
 use qd_cache::QueueTab;
 use qd_github::PullRequest;
 
@@ -12,8 +12,8 @@ use super::repo_group::RepoGroup;
 use super::stack_key::StackKey;
 use super::stack_row_rendering::{on_layer_click, render_layer_row, render_stack_header};
 use crate::controls::{
-    FoldChevron, FoldState, NumberFlow, Pill, PillStyle, PulsingStatus, RepoMonogram, ResizeEdge,
-    ResizeHandle, SegmentedControl, view_option,
+    FoldChevron, FoldState, NumberFlow, PulsingStatus, RepoMonogram, ResizeEdge, ResizeHandle,
+    TextTooltip,
 };
 use crate::display_text::unix_now;
 use crate::scrollbar::{ScrollbarTarget, VerticalScrollbar};
@@ -24,10 +24,44 @@ pub(super) const QUEUE_ROW_GROUP: &str = "queue-row";
 /// How narrow and how wide the sidebar can be dragged.
 const MIN_SIDEBAR_WIDTH: f32 = 240.;
 const MAX_SIDEBAR_WIDTH: f32 = 720.;
+/// Shared corner radius for standalone PR cards and stack cards.
+const CARD_RADIUS: f32 = 8.;
+/// Horizontal insets for queue rows; the right edge reserves room for the
+/// `10px` overlaid `VerticalScrollbar` so card borders never crowd the thumb.
+const ROW_LEFT_INSET: f32 = 8.;
+const ROW_RIGHT_INSET: f32 = 14.;
+
+/// Position of a virtualized row inside a visually joined card group.
+#[derive(Clone, Copy)]
+struct CardSpan {
+    is_first: bool,
+    is_last: bool,
+}
+
+/// Which contiguous card group a virtualized row belongs to, if any.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StandaloneGroup {
+    PullRequest,
+    Opened,
+    SearchTarget,
+}
+
+fn standalone_group(row: &QueueRow) -> Option<StandaloneGroup> {
+    match row {
+        QueueRow::PullRequest(_) => Some(StandaloneGroup::PullRequest),
+        QueueRow::Opened(_) => Some(StandaloneGroup::Opened),
+        QueueRow::TabTarget(_) | QueueRow::OpenTarget(_) => Some(StandaloneGroup::SearchTarget),
+        _ => None,
+    }
+}
 
 impl ReviewQueue {
-    /// The left column: the tabs, refresh button and state, then the rows.
-    pub(super) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The left column: the tabs, search field and state, then the rows.
+    pub(super) fn render_sidebar(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
@@ -35,7 +69,7 @@ impl ReviewQueue {
             .h_full()
             .flex_shrink_0()
             .bg(theme::sidebar())
-            .child(self.render_sidebar_header(cx))
+            .child(self.render_sidebar_header(window, cx))
             .when(self.shows_others_empty_state(), |sidebar| {
                 sidebar.child(render_others_empty_state())
             })
@@ -87,63 +121,114 @@ impl ReviewQueue {
         )
     }
 
-    /// The Mine / To review / Others / Pinned tabs atop the list, the search field,
-    /// and what is going on (refreshing, opening a layer or a pull request,
-    /// a failure) while it lasts.
-    fn render_sidebar_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The Mine / Review / Others / Pinned pills atop the list, the slim 28px
+    /// search box, and transient status lines — 73px tall when idle, matching
+    /// the right side panel header pixel-for-pixel.
+    fn render_sidebar_header(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let status = self.render_status_line();
         div()
             .flex()
             .flex_col()
-            .gap_2()
-            .pt_3()
-            .pb_2()
-            .child(
-                div()
-                    .id("queue-tabs-scroll")
-                    .flex()
-                    .overflow_x_scroll()
-                    // Auto margins center the tabs when they fit and leave the first tab
-                    // reachable when large counts need more than the sidebar's width.
-                    .child(div().flex_none().mx_auto().child(self.render_tabs(cx))),
-            )
-            .child(self.render_search_field())
-            .children(status.map(|line| div().px_3().child(line)))
+            .gap(px(6.))
+            .px(px(10.))
+            .py(px(8.))
+            .border_b_1()
+            .border_color(theme::border())
+            .child(self.render_tabs(cx))
+            .child(self.render_search_field(window, cx))
+            .children(status)
     }
 
-    /// The Mine / To review / Others / Pinned tabs with their counts
-    /// (Others: those its filters show; each tab's matches while a search
-    /// is typed).
+    /// Compact equal-width filter pills with tabular counts (`C2 Soft`).
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tab = self.tab();
-        let authored = self.tab_count(QueueTab::Authored);
-        let review_requested = self.tab_count(QueueTab::ReviewRequested);
-        let others = self.tab_count(QueueTab::Others);
-        let pinned = self.tab_count(QueueTab::Pinned);
-        let queue = cx.entity().downgrade();
-        let show_tab = |tab| view_option(&queue, tab, ReviewQueue::show_tab);
-        SegmentedControl::new("queue-tabs")
-            .quiet()
-            .option(
-                format!("Mine  {authored}"),
-                tab == QueueTab::Authored,
-                show_tab(QueueTab::Authored),
-            )
-            .option(
-                format!("To review  {review_requested}"),
-                tab == QueueTab::ReviewRequested,
-                show_tab(QueueTab::ReviewRequested),
-            )
-            .option(
-                format!("Others  {others}"),
-                tab == QueueTab::Others,
-                show_tab(QueueTab::Others),
-            )
-            .option(
-                format!("Pinned  {pinned}"),
-                tab == QueueTab::Pinned,
-                show_tab(QueueTab::Pinned),
-            )
+        let active_tab = self.tab();
+        let tabs = [
+            (
+                QueueTab::Authored,
+                "Mine",
+                None,
+                self.tab_count(QueueTab::Authored),
+            ),
+            (
+                QueueTab::ReviewRequested,
+                "Review",
+                Some("To review"),
+                self.tab_count(QueueTab::ReviewRequested),
+            ),
+            (
+                QueueTab::Others,
+                "Others",
+                None,
+                self.tab_count(QueueTab::Others),
+            ),
+            (
+                QueueTab::Pinned,
+                "Pinned",
+                None,
+                self.tab_count(QueueTab::Pinned),
+            ),
+        ];
+
+        div()
+            .id("queue-tabs")
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .children(tabs.into_iter().map(|(tab, label, tip, count)| {
+                let is_active = active_tab == tab;
+                div()
+                    .id(SharedString::from(format!("queue-tab-{label}")))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.))
+                    .px(px(6.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .cursor_pointer()
+                    .text_size(px(11.5))
+                    .line_height(px(16.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .when_some(tip, |pill, tip| pill.tooltip(TextTooltip::builder(tip)))
+                    .when(is_active, |pill| {
+                        pill.bg(theme::pill_active_bg())
+                            .border_color(theme::pill_active_border())
+                            .text_color(theme::text())
+                    })
+                    .when(!is_active, |pill| {
+                        pill.border_color(gpui::transparent_black())
+                            .text_color(theme::muted())
+                            .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
+                    })
+                    .on_click(cx.listener(move |queue, _, _, cx| queue.show_tab(tab, cx)))
+                    .child(div().truncate().child(label))
+                    .child(
+                        div()
+                            .relative()
+                            .top(px(0.5))
+                            .flex_none()
+                            .text_size(px(10.5))
+                            .line_height(px(14.))
+                            .font_weight(if is_active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(if is_active {
+                                theme::accent()
+                            } else {
+                                theme::subtle()
+                            })
+                            .child(NumberFlow::label(count.to_string())),
+                    )
+            }))
     }
 
     /// The refresh state, an opening pull request or stack layer, why one
@@ -195,12 +280,80 @@ impl ReviewQueue {
             .unwrap_or_else(|| div().into_any_element())
     }
 
+    /// Computes whether `row` at `index` starts or ends a contiguous standalone card.
+    fn standalone_card_span(&self, index: usize, row: &QueueRow) -> Option<CardSpan> {
+        let group = standalone_group(row)?;
+        let prev_same = index
+            .checked_sub(1)
+            .and_then(|i| self.rows().get(i))
+            .and_then(standalone_group)
+            == Some(group);
+        let next_same = self
+            .rows()
+            .get(index + 1)
+            .and_then(standalone_group)
+            == Some(group);
+        Some(CardSpan {
+            is_first: !prev_same,
+            is_last: !next_same,
+        })
+    }
+
     /// Row `index`, inset from the sidebar's edges; `None` when the row or
     /// what it shows is gone.
     fn render_known_queue_row(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let row = self.rows().get(index)?;
+        let next_row = self.rows().get(index + 1);
+        let element = self.render_queue_row_inner(index, row, cx)?;
+
+        if let QueueRow::StackHeader(group) = row {
+            let has_layers_below = !group.is_collapsed
+                && matches!(next_row, Some(QueueRow::Layer { key, .. }) if *key == group.key);
+            return Some(wrap_stack_header_card(element, has_layers_below));
+        }
+        if let QueueRow::Layer { key, .. } = row {
+            let is_last = !matches!(
+                next_row,
+                Some(QueueRow::Layer { key: next_key, .. }) if next_key == key
+            );
+            return Some(wrap_stack_layer_card(element, is_last));
+        }
+        if let Some(span) = self.standalone_card_span(index, row) {
+            return Some(wrap_standalone_card(element, span));
+        }
+
+        // Repo headers, Opened headers, Others filter card, empty notices.
+        let starts_later_group =
+            index > 0 && matches!(row, QueueRow::RepoHeader(_) | QueueRow::OpenedHeader { .. });
+        Some(
+            div()
+                .w_full()
+                .pl(px(ROW_LEFT_INSET))
+                .pr(px(ROW_RIGHT_INSET))
+                .when(
+                    index == 0
+                        && matches!(row, QueueRow::RepoHeader(_) | QueueRow::OpenedHeader { .. }),
+                    |slot| slot.pt(px(4.)),
+                )
+                .when(starts_later_group, |slot| {
+                    slot.pt(px(6.))
+                        .child(div().w_full().h(px(1.)).bg(theme::border()).mb(px(8.)))
+                })
+                .pb(px(2.))
+                .child(element)
+                .into_any_element(),
+        )
+    }
+
+    /// Dispatches a `QueueRow` to its inner row renderer before card framing.
+    fn render_queue_row_inner(
+        &self,
+        index: usize,
+        row: &QueueRow,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let selected_id = self.selected_pull_request().map(|selected| selected.id);
         let now = unix_now();
-        let row = self.rows().get(index)?;
         let element = match row {
             QueueRow::RepoHeader(group) => render_repo_header(index, group, cx),
             QueueRow::OthersFilter(repo) => self.render_others_filter(repo, cx),
@@ -211,23 +364,20 @@ impl ReviewQueue {
                     && self.lists().is_pin_placeholder(pull_request.id)
                 {
                     let is_not_found = self.pinned_read.not_found.contains(&pull_request.id);
-                    return Some(Self::render_pin_placeholder_row(
+                    Self::render_pin_placeholder_row(pull_request, is_not_found, cx)
+                } else {
+                    render_pull_request_row(
+                        self.tab(),
                         pull_request,
-                        is_not_found,
+                        RowSource::Shown(*list_index),
+                        self.row_marks(row, pull_request, selected_id),
+                        now,
                         cx,
-                    ));
+                    )
                 }
-                render_pull_request_row(
-                    self.tab(),
-                    pull_request,
-                    RowSource::Shown(*list_index),
-                    self.row_marks(row, pull_request, selected_id),
-                    now,
-                    cx,
-                )
             }
             QueueRow::Layer { key, entry, listed } => {
-                self.render_layer_queue_row(key, *entry, *listed, selected_id, cx)?
+                self.render_layer_queue_row(key, *entry, *listed, selected_id, now, cx)?
             }
             QueueRow::StackHeader(group) => render_stack_header(index, group, self.tab(), cx),
             QueueRow::TabTarget(target_index) => {
@@ -256,27 +406,90 @@ impl ReviewQueue {
             QueueRow::NoMatches => self.render_no_matches(),
             QueueRow::PinnedHint => Self::render_pinned_hint(),
         };
-        // Inset from the sidebar's edges; the row keeps the full width inside
-        // (`w_full`: the list's width bounds it, so wrapping content such as
-        // filter chips wraps instead of widening the row).
-        // A repository (or the Opened group) after the first starts below a divider.
-        let starts_later_group =
-            index > 0 && matches!(row, QueueRow::RepoHeader(_) | QueueRow::OpenedHeader { .. });
-        Some(
+        Some(element)
+    }
+}
+
+/// Accent-bordered top slice of a joined virtualized Stack card.
+fn wrap_stack_header_card(element: AnyElement, has_layers_below: bool) -> AnyElement {
+    div()
+        .w_full()
+        .pl(px(ROW_LEFT_INSET))
+        .pr(px(ROW_RIGHT_INSET))
+        .pt(px(3.))
+        .when(!has_layers_below, |slot| slot.pb(px(8.)))
+        .child(
             div()
                 .w_full()
-                .px_2()
-                .when(!matches!(row, QueueRow::Layer { .. }), |frame| {
-                    frame.pb_0p5()
+                .overflow_hidden()
+                .rounded_t(px(CARD_RADIUS))
+                .when(!has_layers_below, |card| {
+                    card.rounded_b(px(CARD_RADIUS)).border_b_1()
                 })
-                .when(starts_later_group, |row| {
-                    row.pt_2()
-                        .child(div().mx_2().mb_2().h(px(1.)).bg(theme::border()))
-                })
+                .border_t_1()
+                .border_l_1()
+                .border_r_1()
+                .border_color(theme::stack_border())
+                .bg(theme::stack_header_bg())
                 .child(element)
-                .into_any_element(),
+                .when(has_layers_below, |card| {
+                    card.child(div().w_full().h(px(1.)).bg(theme::stack_header_border()))
+                }),
         )
-    }
+        .into_any_element()
+}
+
+/// Accent-bordered layer slice of a joined virtualized Stack card.
+fn wrap_stack_layer_card(element: AnyElement, is_last: bool) -> AnyElement {
+    div()
+        .w_full()
+        .pl(px(ROW_LEFT_INSET))
+        .pr(px(ROW_RIGHT_INSET))
+        .when(is_last, |slot| slot.pb(px(8.)))
+        .child(
+            div()
+                .w_full()
+                .overflow_hidden()
+                .border_l_1()
+                .border_r_1()
+                .when(is_last, |card| {
+                    card.border_b_1().rounded_b(px(CARD_RADIUS))
+                })
+                .border_color(theme::stack_border())
+                .bg(theme::panel())
+                .child(element),
+        )
+        .into_any_element()
+}
+
+/// Neutral `panel` card slice for consecutive standalone PR, Opened, or search target rows.
+fn wrap_standalone_card(element: AnyElement, span: CardSpan) -> AnyElement {
+    div()
+        .w_full()
+        .pl(px(ROW_LEFT_INSET))
+        .pr(px(ROW_RIGHT_INSET))
+        .when(span.is_first, |slot| slot.pt(px(2.)))
+        .when(span.is_last, |slot| slot.pb(px(6.)))
+        .child(
+            div()
+                .w_full()
+                .overflow_hidden()
+                .border_l_1()
+                .border_r_1()
+                .when(span.is_first, |card| {
+                    card.border_t_1().rounded_t(px(CARD_RADIUS))
+                })
+                .when(span.is_last, |card| {
+                    card.border_b_1().rounded_b(px(CARD_RADIUS))
+                })
+                .border_color(theme::border())
+                .bg(theme::panel())
+                .when(!span.is_first, |card| {
+                    card.child(div().w_full().h(px(1.)).bg(theme::card_divider()))
+                })
+                .child(element),
+        )
+        .into_any_element()
 }
 
 impl ReviewQueue {
@@ -289,6 +502,7 @@ impl ReviewQueue {
         entry: usize,
         listed: Option<usize>,
         selected_id: Option<u64>,
+        now: i64,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let tree = self.trees.group(key)?;
@@ -298,7 +512,7 @@ impl ReviewQueue {
             .and_then(|index| self.shown_list().get(index))
             .or_else(|| self.lists().find_by_number(&key.repo, number));
         let row = if let Some(pull_request) = pull_request {
-            self.listed_layer_row(pull_request, selected_id, listed.is_some())
+            self.listed_layer_row(pull_request, selected_id, listed.is_some(), now)
         } else {
             let (native, index) = node.native.as_ref()?;
             self.other_layer_row(&key.repo, self.stack(native)?.layers.get(*index)?)
@@ -360,20 +574,28 @@ fn render_error_status(text: SharedString) -> AnyElement {
         .into_any_element()
 }
 
-/// A row's frame (placed inset by the list): rounded corners, a hover tint
-/// and the selection; its hover shows the row's pin button.
-pub(super) fn row_frame(
+/// A flat card-interior row frame: hover tint, selection wash with crisp 2px
+/// left accent indicator, and hover group for revealing the row's pin button.
+pub(super) fn card_row_frame(
     id: impl Into<gpui::ElementId>,
     is_selected: bool,
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .relative()
         .group(QUEUE_ROW_GROUP)
-        .px_2()
-        .py_2()
-        .rounded_lg()
         .cursor_pointer()
-        .when(is_selected, |row| row.bg(theme::selected()))
+        .when(is_selected, |row| {
+            row.bg(theme::selected()).child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(2.))
+                    .bg(theme::accent()),
+            )
+        })
         .when(!is_selected, |row| {
             row.hover(|style| style.bg(theme::hover()))
         })
@@ -384,15 +606,15 @@ pub(super) fn row_frame(
 pub(super) fn render_meta(text: impl Into<SharedString>) -> impl IntoElement {
     div()
         .min_w_0()
-        .text_xs()
+        .text_size(px(11.))
+        .line_height(px(14.))
         .text_color(theme::subtle())
         .truncate()
         .child(NumberFlow::label(text))
 }
 
-/// A repository's header: its monogram, name and owner, a pill with how
-/// many pull requests it has here, and a chevron. Clicking it folds or
-/// unfolds the repository's group.
+/// A repository's header: its monogram, name and owner, quiet tabular count,
+/// optional Others filter button, and a chevron.
 fn render_repo_header(
     row_index: usize,
     group: &RepoGroup,
@@ -406,10 +628,10 @@ fn render_repo_header(
         )))
         .flex()
         .items_center()
-        .gap_2()
-        .px_2()
-        .py_1p5()
-        .rounded_lg()
+        .gap(px(7.))
+        .px(px(8.))
+        .py(px(5.))
+        .rounded(px(6.))
         .cursor_pointer()
         .hover(|style| style.bg(theme::hover()))
         .on_click(cx.listener(move |queue, _, _, cx| queue.toggle_repository_group(&repo, cx)))
@@ -419,25 +641,40 @@ fn render_repo_header(
                 .flex_1()
                 .min_w_0()
                 .flex()
-                .items_baseline()
-                .gap_1p5()
+                .items_center()
+                .gap(px(6.))
                 .child(
                     div()
                         .flex_none()
-                        .text_sm()
+                        .text_size(px(13.))
+                        .line_height(px(18.))
                         .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text())
                         .child(group.repo.name.clone()),
                 )
                 .child(
                     div()
+                        .relative()
+                        .top(px(0.5))
                         .min_w_0()
                         .truncate()
                         .text_xs()
+                        .line_height(px(16.))
                         .text_color(theme::subtle())
                         .child(group.repo.owner.clone()),
                 ),
         )
-        .child(Pill::new(repo_count_text(group), PillStyle::Filled))
+        .child(
+            div()
+                .relative()
+                .top(px(0.5))
+                .flex_none()
+                .px(px(4.))
+                .text_size(px(11.))
+                .line_height(px(14.))
+                .text_color(theme::subtle())
+                .child(NumberFlow::label(repo_count_text(group))),
+        )
         .children(group.others.as_ref().map(|others| {
             render_filter_button(
                 row_index,
@@ -454,12 +691,12 @@ fn render_repo_header(
         .into_any_element()
 }
 
-/// A repository header's count: in the Others tab, `4 / 12` while its
+/// A repository header's count: in the Others tab, `4/12` while its
 /// filter hides some; otherwise how many it shows.
 fn repo_count_text(group: &RepoGroup) -> String {
     match &group.others {
         Some(others) if others.total != group.pull_requests => {
-            format!("{} / {}", group.pull_requests, others.total)
+            format!("{}/{}", group.pull_requests, others.total)
         }
         Some(_) | None => group.pull_requests.to_string(),
     }

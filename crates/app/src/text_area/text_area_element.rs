@@ -235,7 +235,7 @@ fn shape(
     window: &mut Window,
 ) -> TextAreaLayout {
     let font_size = style.font_size.to_pixels(window.rem_size());
-    let line_height = window.line_height();
+    let line_height = style.line_height_in_pixels(window.rem_size());
     let mut layout = TextAreaLayout {
         line_height,
         ..TextAreaLayout::default()

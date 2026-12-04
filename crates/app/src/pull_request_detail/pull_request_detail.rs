@@ -201,7 +201,8 @@ impl PullRequestDetail {
             .saved_review_layout()
             .unwrap_or_default();
         let checks = cx.new(|_| ChecksPanel::new(services.clone()));
-        let search_input = cx.new(|cx| crate::text_area::TextArea::single_line("Find files…", cx));
+        let search_input =
+            cx.new(|cx| crate::text_area::TextArea::single_line_frameless("Filter files…", cx));
         let prompt_input = cx.new(|cx| crate::text_area::TextArea::new("Hide all files that…", cx));
         let mut detail = Self {
             services,

@@ -58,6 +58,25 @@ pub struct ThemeColors {
     pub hunk_background: Rgba,
     pub renamed: Rgba,
     pub merged: Rgba,
+    pub pill_active_bg: Rgba,
+    pub pill_active_border: Rgba,
+    pub stack_border: Rgba,
+    pub stack_header_bg: Rgba,
+    pub stack_header_border: Rgba,
+    pub card_divider: Rgba,
+    pub card_header_bg: Rgba,
+    pub card_header_border: Rgba,
+    pub open_dot: Rgba,
+    pub draft_title: Rgba,
+    pub branch_meta: Rgba,
+    pub selected_meta: Rgba,
+    pub scope_code_bg: Rgba,
+    pub scope_code_border: Rgba,
+    pub verdict_approve_bg: Rgba,
+    pub verdict_approve_border: Rgba,
+    pub verdict_changes_bg: Rgba,
+    pub verdict_changes_border: Rgba,
+    pub danger_hover_bg: Rgba,
     /// Folder name and count colors, readable on panels, count capsules and hovered rows.
     folder_heat: [Rgba; 5],
     /// Syntax colors in `SyntaxKind::ALL` order.
@@ -72,20 +91,23 @@ impl ThemeColors {
     /// has one, mixes of them for the rest, and secondary text faded from
     /// the text color only as far as its contrast target allows.
     pub fn from_palette(palette: &Palette) -> Self {
-        let raise = |amount: f32| rgb(mix(palette.background, palette.text, amount));
-        let faded_text = |contrast: f32| rgb(fade_to_contrast(palette, contrast));
+        let raise_raw = |amount: f32| mix(palette.background, palette.text, amount);
+        let surface_raw = raise_raw(0.06);
+        let border_strong_raw = mix(palette.border, palette.text, 0.18);
+        let muted_raw = fade_to_contrast(palette, MUTED_CONTRAST);
+        let subtle_raw = fade_to_contrast(palette, SUBTLE_CONTRAST);
         Self {
             background: rgb(palette.background),
             sidebar: rgb(palette.panel),
             panel: rgb(palette.line),
-            surface: raise(0.06),
+            surface: rgb(surface_raw),
             border: rgb(palette.border),
-            border_strong: rgb(mix(palette.border, palette.text, 0.18)),
-            hover: raise(0.09),
+            border_strong: rgb(border_strong_raw),
+            hover: rgb(raise_raw(0.09)),
             selected: rgb(palette.selection),
             text: rgb(palette.text),
-            muted: faded_text(MUTED_CONTRAST),
-            subtle: faded_text(SUBTLE_CONTRAST),
+            muted: rgb(muted_raw),
+            subtle: rgb(subtle_raw),
             line_number: rgb(palette.line_number),
             accent: rgb(palette.definition),
             on_accent: rgb(palette.background),
@@ -106,6 +128,25 @@ impl ThemeColors {
             hunk_background: rgb(mix(palette.panel, palette.added, 0.06)),
             renamed: rgb(palette.keyword),
             merged: rgb(palette.keyword),
+            pill_active_bg: rgb(mix(surface_raw, palette.definition, 0.12)),
+            pill_active_border: rgb(mix(border_strong_raw, palette.definition, 0.32)),
+            stack_border: rgb(mix(palette.border, palette.definition, 0.28)),
+            stack_header_bg: rgb(mix(palette.line, palette.definition, 0.09)),
+            stack_header_border: rgb(mix(palette.border, palette.definition, 0.26)),
+            card_divider: rgba(palette.border << 8 | 0x80),
+            card_header_bg: rgb(mix(palette.line, palette.panel, 0.16)),
+            card_header_border: rgba(palette.border << 8 | 0x99),
+            open_dot: rgb(mix(palette.string, muted_raw, 0.48)),
+            draft_title: rgb(mix(palette.text, muted_raw, 0.28)),
+            branch_meta: rgb(mix(muted_raw, subtle_raw, 0.32)),
+            selected_meta: rgba(palette.text << 8 | 0xd1),
+            scope_code_bg: rgb(mix(palette.line, palette.definition, 0.14)),
+            scope_code_border: rgb(mix(border_strong_raw, palette.definition, 0.35)),
+            verdict_approve_bg: rgb(mix(surface_raw, palette.string, 0.16)),
+            verdict_approve_border: rgb(mix(border_strong_raw, palette.string, 0.45)),
+            verdict_changes_bg: rgb(mix(surface_raw, palette.error, 0.16)),
+            verdict_changes_border: rgb(mix(border_strong_raw, palette.error, 0.45)),
+            danger_hover_bg: rgba(palette.error << 8 | 0x26),
             folder_heat: FOLDER_HEAT_STOPS.map(|amount| rgb(folder_heat_color(palette, amount))),
             syntax: [
                 palette.comment,

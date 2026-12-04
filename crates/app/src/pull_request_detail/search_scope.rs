@@ -10,7 +10,7 @@ impl SearchScope {
     pub fn label(self) -> &'static str {
         match self {
             Self::Paths => "Paths",
-            Self::Contents => "Contents",
+            Self::Contents => "Code",
         }
     }
 }

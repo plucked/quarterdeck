@@ -1,21 +1,21 @@
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, Render, Window, div, list, prelude::*, px,
+    AnyElement, Context, FontWeight, IntoElement, MouseButton, Render, Window, div, list,
+    prelude::*, px, svg,
 };
 
 use super::claude_session_picker::ClaudeSessionPicker;
 use super::session_picker_phase::SessionPickerPhase;
 use super::session_picker_row::SessionPickerRow;
-use crate::controls::{Button, NumberFlow, Pill, PillStyle, SectionLabel, TextTooltip};
+use crate::controls::{Button, NumberFlow, SectionLabel, TextTooltip};
 use crate::scrollbar::{ScrollbarTarget, VerticalScrollbar};
 use crate::text_area::{TextAreaCursorDown, TextAreaCursorUp};
 use crate::theme;
 
-const SESSION_NAME_SIZE: f32 = 13.;
+const SESSION_NAME_SIZE: f32 = 12.5;
 const ACTIVITY_DOT_SIZE: f32 = 5.;
 
 impl Render for ClaudeSessionPicker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Sending and success become a compact receipt with the destination retained.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let choosing = !matches!(
             self.phase,
             SessionPickerPhase::Sending | SessionPickerPhase::Submitted(_)
@@ -23,7 +23,6 @@ impl Render for ClaudeSessionPicker {
         div()
             .id("claude-picker")
             .track_focus(&self.focus)
-            // Mapped text-field actions dispatch before raw key events in gpui.
             .capture_action(cx.listener(|picker, _: &TextAreaCursorDown, _, cx| {
                 picker.select_next_session(cx);
                 cx.stop_propagation();
@@ -34,93 +33,153 @@ impl Render for ClaudeSessionPicker {
             }))
             .capture_key_down(cx.listener(Self::on_navigation_key))
             .on_key_down(cx.listener(Self::on_list_key))
-            .w_full().min_w_0().min_h_0().flex_1().flex().flex_col().gap_3()
-            .pt_3().border_t_1().border_color(theme::border())
+            .w_full()
+            .min_w_0()
+            .min_h_0()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .pt(px(8.))
+            .border_t_1()
+            .border_color(theme::border())
             .child(
-                div().flex_none().flex().flex_col().gap_3()
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
                     .child(self.render_header(cx))
-                    .when(choosing, |header| header
-                        .child(self.search.clone())
-                        .child(self.render_result_count(cx))),
+                    .when(choosing, |header| {
+                        header.child(self.render_search_box(window, cx))
+                    }),
             )
             .when(choosing, |panel| panel.child(self.render_sessions(cx)))
             .child(
-                div().flex_none().flex().flex_col().gap_3()
-                    .child(self.render_destination())
-                    .child(self.render_feedback())
-                    .child(self.render_send_actions(cx))
-                    .when(choosing, |footer| footer.child(div().text_xs().text_color(theme::subtle())
-                        .child("Claude will know these notes came from you in Quarterdeck. Replies stay in Claude."))),
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .pt(px(6.))
+                    .border_t_1()
+                    .border_color(theme::border())
+                    .children(self.render_feedback())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().flex_1().min_w_0().child(self.render_destination()))
+                            .child(self.render_send_actions(cx)),
+                    ),
             )
     }
 }
 
 impl ClaudeSessionPicker {
-    /// The same quiet section heading and ghost refresh used in neighboring panels.
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let title = match self.phase {
             SessionPickerPhase::Sending => "Sending to Claude",
-            SessionPickerPhase::Submitted(_) => "Review submitted",
+            SessionPickerPhase::Submitted(_) => "Sent to Claude",
             _ => "Send to Claude",
         };
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(SectionLabel::new(title))
-            .when(
-                !matches!(
-                    self.phase,
-                    SessionPickerPhase::Sending | SessionPickerPhase::Submitted(_)
-                ),
-                |header| {
-                    header.child(
-                        Button::new("refresh-sessions", "Refresh")
-                            .ghost()
-                            .disabled(matches!(self.phase, SessionPickerPhase::Loading))
-                            .on_click(cx.listener(|picker, _, _, cx| picker.refresh_sessions(cx))),
-                    )
-                },
-            )
-            .into_any_element()
-    }
-
-    /// Counts make a narrowed or empty list distinguishable from missing sessions.
-    fn render_result_count(&self, cx: &mut Context<Self>) -> AnyElement {
         let shown = self.selection.visible().len();
         let total = self.sessions.len();
-        let label = match (&self.phase, self.query.trim()) {
-            (SessionPickerPhase::Loading, _) => "Finding sessions…".to_owned(),
+        let count_label = match (&self.phase, self.query.trim()) {
+            (SessionPickerPhase::Loading, _) => "Finding…".to_owned(),
             (_, "") => format!(
                 "{total} {}",
                 if total == 1 { "session" } else { "sessions" }
             ),
-            _ => format!("{shown} of {total} sessions"),
+            _ => format!("{shown}/{total} sessions"),
         };
+        let choosing = !matches!(
+            self.phase,
+            SessionPickerPhase::Sending | SessionPickerPhase::Submitted(_)
+        );
+
         div()
             .flex()
             .items_center()
-            .justify_between()
-            .gap_2()
-            .text_xs()
-            .text_color(theme::muted())
-            .child(NumberFlow::label(label))
-            .when(!self.query.is_empty(), |row| {
+            .gap(px(6.))
+            .child(SectionLabel::new(title).compact())
+            .when(choosing, |row| {
                 row.child(
-                    Button::new("clear-session-search", "Clear search")
+                    div()
+                        .text_size(px(10.))
+                        .line_height(px(14.))
+                        .text_color(theme::subtle())
+                        .child(NumberFlow::label(count_label)),
+                )
+            })
+            .child(div().flex_1())
+            .when(choosing, |header| {
+                header.child(
+                    Button::new("refresh-sessions", "Refresh")
                         .ghost()
-                        .on_click(cx.listener(|picker, _, window, cx| {
-                            picker.clear_search(cx);
-                            picker.search.read(cx).focus(window);
-                        })),
+                        .disabled(matches!(self.phase, SessionPickerPhase::Loading))
+                        .on_click(cx.listener(|picker, _, _, cx| picker.refresh_sessions(cx))),
                 )
             })
             .into_any_element()
     }
 
-    /// The virtualized list fills the space between the search controls and the send footer.
+    /// Slim 28px search input matching the left/right panel search bars.
+    fn render_search_box(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_focused = self.search.read(cx).is_focused(window);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(28.))
+            .px(px(8.))
+            .rounded(px(6.))
+            .bg(theme::background())
+            .border_1()
+            .border_color(if is_focused {
+                theme::accent()
+            } else {
+                theme::border()
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|picker, _, window, cx| picker.search.read(cx).focus(window)),
+            )
+            .child(
+                svg()
+                    .path("icons/search.svg")
+                    .flex_none()
+                    .size(px(12.))
+                    .text_color(theme::subtle()),
+            )
+            .child(div().flex_1().min_w_0().child(self.search.clone()))
+            .when(!self.query.is_empty(), |box_el| {
+                box_el.child(
+                    div()
+                        .id("clear-session-search")
+                        .flex_none()
+                        .size(px(18.))
+                        .rounded(px(4.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_sm()
+                        .line_height(px(14.))
+                        .text_color(theme::subtle())
+                        .hover(|s| s.bg(theme::hover()).text_color(theme::text()))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|picker, _, window, cx| {
+                            picker.clear_search(cx);
+                            picker.search.read(cx).focus(window);
+                        }))
+                        .child("×"),
+                )
+            })
+    }
+
+    /// Grouped `C2 Soft` `panel` list of active Claude sessions.
     fn render_sessions(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.selection.visible().is_empty() {
             let message = match self.phase {
@@ -139,13 +198,14 @@ impl ClaudeSessionPicker {
                 .w_full()
                 .flex_1()
                 .min_h_0()
-                .px_3()
-                .py_4()
-                .rounded_md()
+                .px(px(10.))
+                .py(px(12.))
+                .rounded(px(8.))
+                .bg(theme::panel())
                 .border_1()
                 .border_color(theme::border())
-                .text_xs()
-                .text_color(theme::muted())
+                .text_size(px(11.5))
+                .text_color(theme::subtle())
                 .child(message)
                 .into_any_element();
         }
@@ -154,19 +214,27 @@ impl ClaudeSessionPicker {
             .w_full()
             .flex_1()
             .min_h_0()
-            .rounded_md()
+            .rounded(px(8.))
             .overflow_hidden()
             .border_1()
             .border_color(theme::border())
-            .bg(theme::background())
+            .bg(theme::panel())
             .child(
                 list(
                     self.scroll.clone(),
-                    cx.processor(|picker, row, _, cx| match picker.rows[row] {
-                        SessionPickerRow::Repository { group, count } => {
-                            picker.render_repository_header(group, count)
+                    cx.processor(|picker, row: usize, _, cx| {
+                        let prev_is_session = row
+                            .checked_sub(1)
+                            .and_then(|i| picker.rows.get(i))
+                            .is_some_and(|r| matches!(r, SessionPickerRow::Session(_)));
+                        match picker.rows[row] {
+                            SessionPickerRow::Repository { group, count } => {
+                                picker.render_repository_header(group, count)
+                            }
+                            SessionPickerRow::Session(index) => {
+                                picker.render_session(index, prev_is_session, cx)
+                            }
                         }
-                        SessionPickerRow::Session(index) => picker.render_session(index, cx),
                     }),
                 )
                 .size_full(),
@@ -178,7 +246,6 @@ impl ClaudeSessionPicker {
             .into_any_element()
     }
 
-    /// Repository names lead each group, with matching counts and full paths on hover.
     fn render_repository_header(&self, index: usize, count: usize) -> AnyElement {
         let group = &self.groups[index];
         let details = group.repository.as_ref().map_or_else(
@@ -193,13 +260,16 @@ impl ClaudeSessionPicker {
                 count,
             }
             .height()))
-            .px_3()
+            .pl(px(9.))
+            .pr(px(14.))
             .flex()
             .items_center()
-            .gap_2()
+            .gap(px(6.))
             .min_w_0()
-            .bg(theme::surface())
-            .text_xs()
+            .bg(theme::card_header_bg())
+            .border_b_1()
+            .border_color(theme::card_header_border())
+            .text_size(px(11.))
             .text_color(theme::muted())
             .tooltip(TextTooltip::builder(details))
             .child(
@@ -210,29 +280,54 @@ impl ClaudeSessionPicker {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(group.name.clone()),
             )
-            .child(Pill::new(count.to_string(), PillStyle::Filled).compact())
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(10.5))
+                    .text_color(theme::muted())
+                    .child(count.to_string()),
+            )
             .into_any_element()
     }
 
-    /// Session name leads; the worktree's leaf and activity share a quieter second line.
-    fn render_session(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_session(
+        &self,
+        index: usize,
+        has_top_divider: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let session = &self.sessions[index];
         let presentation = &self.presentation[index];
         let selected = self.selection.selected() == Some(index);
         let selectable = matches!(self.phase, SessionPickerPhase::Ready);
+
         div()
             .id(("claude-session", index))
+            .relative()
             .w_full()
             .h(px(SessionPickerRow::Session(index).height()))
-            .px_3()
-            .py_2()
+            .pl(px(9.))
+            .pr(px(14.))
             .flex()
             .flex_col()
             .justify_center()
-            .gap_1()
+            .gap(px(2.))
             .min_w_0()
             .text_color(theme::text())
-            .when(selected, |row| row.bg(theme::selected()))
+            .when(has_top_divider, |row| {
+                row.border_t_1().border_color(theme::card_divider())
+            })
+            .when(selected, |row| {
+                row.bg(theme::selected()).child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(2.))
+                        .bg(theme::accent()),
+                )
+            })
             .when(!selectable, |row| row.opacity(0.5))
             .when(selectable, |row| {
                 row.cursor_pointer()
@@ -245,41 +340,61 @@ impl ClaudeSessionPicker {
             .tooltip(TextTooltip::builder(presentation.details.clone()))
             .child(
                 div()
-                    .w_full()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(SESSION_NAME_SIZE))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(presentation.name.clone()),
-            )
-            .child(
-                div()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap(px(6.))
                     .min_w_0()
-                    .w_full()
-                    .text_xs()
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_color(theme::muted())
-                            .child(presentation.subtitle.clone()),
+                            .text_size(px(SESSION_NAME_SIZE))
+                            .font_weight(if selected {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .child(presentation.name.clone()),
                     )
                     .child(render_activity(&session.status)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .truncate()
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(10.5))
+                    .text_color(if selected {
+                        theme::selected_meta()
+                    } else {
+                        theme::muted()
+                    })
+                    .child(presentation.subtitle.clone()),
             )
             .into_any_element()
     }
 
-    /// A selected destination stays explicit even after search, submission or an error.
     fn render_destination(&self) -> AnyElement {
         let Some(index) = self.selection.selected() else {
             return div()
-                .text_xs()
-                .text_color(theme::muted())
-                .child("Choose a session to receive your notes.")
+                .flex()
+                .flex_col()
+                .gap(px(1.))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::muted())
+                        .child("Pick a session above"),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme::subtle())
+                        .child("↑↓ select · Enter sends"),
+                )
                 .into_any_element();
         };
         let presentation = &self.presentation[index];
@@ -289,40 +404,35 @@ impl ClaudeSessionPicker {
             .w_full()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(1.))
             .tooltip(TextTooltip::builder(presentation.details.clone()))
             .child(
                 div()
                     .min_w_0()
-                    .text_sm()
-                    .line_clamp(2)
+                    .truncate()
+                    .text_xs()
                     .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::text())
                     .child(format!("To {}", presentation.name)),
             )
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_xs()
-                    .text_color(theme::muted())
+                    .text_size(px(11.))
+                    .text_color(theme::subtle())
                     .child(self.sessions[index].working_directory.display().to_string()),
             )
             .into_any_element()
     }
 
-    /// The note count belongs to the send action; successful sends require a new choice.
     fn render_send_actions(&self, cx: &mut Context<Self>) -> AnyElement {
         if matches!(self.phase, SessionPickerPhase::Submitted(_)) {
-            return div()
-                .flex()
-                .justify_end()
-                .child(
-                    Button::new("choose-another-session", "Send to another session")
-                        .ghost()
-                        .on_click(cx.listener(|picker, _, window, cx| {
-                            picker.choose_another_session(window, cx);
-                        })),
-                )
+            return Button::new("choose-another-session", "Send to another")
+                .ghost()
+                .on_click(cx.listener(|picker, _, window, cx| {
+                    picker.choose_another_session(window, cx);
+                }))
                 .into_any_element();
         }
         let label = match self.phase {
@@ -337,48 +447,47 @@ impl ClaudeSessionPicker {
                 }
             ),
         };
+        let can_send = self.can_send();
         div()
+            .id("send-review-to-claude")
+            .debug_selector(|| "send-review-to-claude".into())
+            .flex_none()
+            .h(px(30.))
+            .px(px(12.))
+            .rounded(px(6.))
+            .bg(theme::accent())
+            .text_color(theme::on_accent())
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
             .flex()
-            .flex_wrap()
             .items_center()
-            .justify_between()
-            .gap_2()
-            .when(matches!(self.phase, SessionPickerPhase::Ready), |actions| {
-                actions.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::subtle())
-                        .child("↑↓ select · Enter sends"),
-                )
+            .justify_center()
+            .when(!can_send, |btn| btn.opacity(0.42))
+            .when(can_send, |btn| {
+                btn.cursor_pointer()
+                    .on_click(cx.listener(|picker, _, _, cx| picker.send_review(cx)))
             })
-            .child(
-                Button::new("send-review-to-claude", label)
-                    .primary()
-                    .disabled(!self.can_send())
-                    .on_click(cx.listener(|picker, _, _, cx| picker.send_review(cx))),
-            )
+            .child(label)
             .into_any_element()
     }
 
-    /// Submission deliberately stops short of claiming model delivery or completion.
-    fn render_feedback(&self) -> AnyElement {
+    fn render_feedback(&self) -> Option<AnyElement> {
         let (message, color) = match &self.phase {
             SessionPickerPhase::Failed(error) => (error.as_str(), theme::danger()),
             SessionPickerPhase::Submitted(message) => (message.as_str(), theme::success()),
             SessionPickerPhase::Sending => ("Sending your notes…", theme::accent()),
-            SessionPickerPhase::Ready | SessionPickerPhase::Loading => {
-                return div().into_any_element();
-            }
+            SessionPickerPhase::Ready | SessionPickerPhase::Loading => return None,
         };
-        div()
-            .text_xs()
-            .text_color(color)
-            .child(message.to_owned())
-            .into_any_element()
+        Some(
+            div()
+                .text_size(px(11.))
+                .text_color(color)
+                .child(message.to_owned())
+                .into_any_element(),
+        )
     }
 }
 
-/// Activity is secondary metadata, without a badge competing with the session name.
 fn render_activity(status: &str) -> AnyElement {
     let (label, color) = match status {
         "busy" => ("Working", theme::accent()),
@@ -390,7 +499,9 @@ fn render_activity(status: &str) -> AnyElement {
         .flex_none()
         .flex()
         .items_center()
-        .gap_1p5()
+        .gap(px(4.))
+        .text_size(px(11.))
+        .line_height(px(14.))
         .text_color(color)
         .child(div().size(px(ACTIVITY_DOT_SIZE)).rounded_full().bg(color))
         .child(label)

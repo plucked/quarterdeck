@@ -16,6 +16,8 @@ pub struct ProgressBar {
     fraction: f32,
     track: Rgba,
     fill: Rgba,
+    height: f32,
+    rounded: bool,
 }
 
 impl ProgressBar {
@@ -29,7 +31,16 @@ impl ProgressBar {
             },
             track,
             fill,
+            height: HEIGHT,
+            rounded: true,
         }
+    }
+
+    /// Renders a thin full-bleed square-cornered progress bar (e.g. a 2px edge track).
+    pub fn edge(mut self, height: f32) -> Self {
+        self.height = height;
+        self.rounded = false;
+        self
     }
 }
 
@@ -60,7 +71,7 @@ impl Element for ProgressBar {
         cx: &mut App,
     ) -> (LayoutId, ()) {
         let style = Style {
-            size: size(relative(1.).into(), px(HEIGHT).into()),
+            size: size(relative(1.).into(), px(self.height).into()),
             flex_shrink: 0.,
             ..Style::default()
         };
@@ -98,7 +109,11 @@ impl Element for ProgressBar {
         window: &mut Window,
         _: &mut App,
     ) {
-        let radius = bounds.size.height / 2.;
+        let radius = if self.rounded {
+            bounds.size.height / 2.
+        } else {
+            px(0.)
+        };
         window.paint_quad(fill(bounds, self.track).corner_radii(radius));
         if *fraction > 0. {
             let filled = Bounds::new(

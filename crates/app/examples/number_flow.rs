@@ -3,6 +3,7 @@
 
 #[path = "../src/controls/number_flow/mod.rs"]
 mod number_flow;
+#[allow(dead_code)]
 #[path = "../src/controls/progress_bar.rs"]
 mod progress_bar;
 #[path = "../src/controls/value_motion.rs"]

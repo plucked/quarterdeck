@@ -1,7 +1,7 @@
 //! `Checkbox`: a small drawn checkbox (checked, unchecked or mixed) for
 //! viewed marks and options.
 
-use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, px};
+use gpui::{App, IntoElement, RenderOnce, Window, div, prelude::*, px, svg};
 
 use crate::theme;
 
@@ -9,8 +9,8 @@ use crate::theme;
 const BOX_SIZE: f32 = 14.;
 /// Corner radius of the box.
 const BOX_CORNER_RADIUS: f32 = 3.;
-/// Text size of the tick or dash in the box.
-const MARK_TEXT_SIZE: f32 = 10.;
+/// Icon size of the bundled check mark inside the `12px` inner box.
+const CHECK_ICON_SIZE: f32 = 10.;
 
 /// Whether a checkbox is ticked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,11 +46,7 @@ impl Checkbox {
 
 impl RenderOnce for Checkbox {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let mark = match self.state {
-            CheckState::Unchecked => None,
-            CheckState::Checked => Some("✓"),
-            CheckState::Mixed => Some("−"),
-        };
+        let filled = self.state != CheckState::Unchecked;
         div()
             .flex_none()
             .size(px(BOX_SIZE))
@@ -59,17 +55,25 @@ impl RenderOnce for Checkbox {
             .justify_center()
             .rounded(px(BOX_CORNER_RADIUS))
             .border_1()
-            .text_size(px(MARK_TEXT_SIZE))
-            .line_height(px(BOX_SIZE))
-            .when(mark.is_some(), |checkbox| {
-                checkbox
-                    .bg(theme::accent())
-                    .border_color(theme::accent())
-                    .text_color(theme::on_accent())
+            .when(filled, |checkbox| {
+                checkbox.bg(theme::accent()).border_color(theme::accent())
             })
-            .when(mark.is_none(), |checkbox| {
-                checkbox.border_color(theme::subtle())
+            .when(!filled, |checkbox| checkbox.border_color(theme::subtle()))
+            .map(|checkbox| match self.state {
+                CheckState::Unchecked => checkbox,
+                CheckState::Checked => checkbox.child(
+                    svg()
+                        .path("icons/check.svg")
+                        .size(px(CHECK_ICON_SIZE))
+                        .text_color(theme::on_accent()),
+                ),
+                CheckState::Mixed => checkbox.child(
+                    div()
+                        .w(px(7.))
+                        .h(px(1.5))
+                        .rounded_full()
+                        .bg(theme::on_accent()),
+                ),
             })
-            .children(mark)
     }
 }

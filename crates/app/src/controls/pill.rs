@@ -121,11 +121,14 @@ impl Pill {
 impl RenderOnce for Pill {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         // The size: text size and the room around it.
-        let pill = div().flex_none().rounded_full();
+        let pill = div().flex_none().flex().items_center().rounded_full();
         let pill = match self.size {
-            PillSize::Compact => pill.px_1p5().text_size(px(COMPACT_TEXT_SIZE)),
-            PillSize::Small => pill.px_1p5().text_xs(),
-            PillSize::Roomy => pill.px_2().py_0p5().text_xs(),
+            PillSize::Compact => pill
+                .px_1p5()
+                .text_size(px(COMPACT_TEXT_SIZE))
+                .line_height(px(14.)),
+            PillSize::Small => pill.px_1p5().text_xs().line_height(px(16.)),
+            PillSize::Roomy => pill.px_2().py_0p5().text_xs().line_height(px(16.)),
         };
         // The style: border, fill, text color and the weight it implies.
         let (pill, style_weight) = match self.style {

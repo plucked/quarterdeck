@@ -78,8 +78,8 @@ impl SectionLabel {
 impl RenderOnce for SectionLabel {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let label = match self.size {
-            LabelSize::Small => div().text_xs(),
-            LabelSize::Compact => div().text_size(px(COMPACT_TEXT_SIZE)),
+            LabelSize::Small => div().text_xs().line_height(px(16.)),
+            LabelSize::Compact => div().text_size(px(COMPACT_TEXT_SIZE)).line_height(px(14.)),
         };
         let label = match self.overflow {
             LabelOverflow::Wrap => label,

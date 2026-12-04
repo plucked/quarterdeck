@@ -36,8 +36,10 @@ pub struct ClaudeSessionPicker {
 impl ClaudeSessionPicker {
     /// Starts discovery for the current review snapshot, with no chosen target.
     pub fn new(markdown: String, note_count: usize, cx: &mut Context<Self>) -> Self {
-        // Reuse the app's text field; search changes never select or submit a session.
-        let search = cx.new(|cx| TextArea::single_line("Name, repo, folder or branch…", cx));
+        // Reuse the app's frameless text field inside our unified 28px search box.
+        let search = cx.new(|cx| {
+            TextArea::single_line_frameless("Filter sessions, repo, branch…", cx)
+        });
         let subscription =
             cx.subscribe(
                 &search,

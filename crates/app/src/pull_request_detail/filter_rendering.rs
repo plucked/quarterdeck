@@ -1,4 +1,4 @@
-use gpui::{AnyElement, ClickEvent, Context, IntoElement, div, prelude::*};
+use gpui::{AnyElement, ClickEvent, Context, IntoElement, div, prelude::*, px};
 
 use super::pull_request_detail::PullRequestDetail;
 use crate::controls::{Button, CheckState, Checkbox, NumberFlow};
@@ -27,18 +27,29 @@ impl PullRequestDetail {
             .child(self.render_filter_summary(cx))
     }
 
-    /// `☐ Hide viewed (12)`: hides viewed files on top of the chips.
+    /// `☐ Hide viewed`: hides viewed files on top of the chips (`V2 Edge` style).
     pub(super) fn render_hide_viewed_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_on = self.file_tree().filter().hide_viewed;
         div()
             .id("hide-viewed")
+            .flex_none()
+            .h(px(22.))
             .flex()
             .items_center()
-            .gap_1p5()
-            .text_xs()
+            .gap(px(5.))
+            .px(px(6.))
+            .rounded(px(5.))
+            .text_size(px(11.))
+            .line_height(px(14.))
+            .font_weight(gpui::FontWeight::MEDIUM)
             .cursor_pointer()
-            .text_color(theme::muted())
-            .hover(|style| style.text_color(theme::text()))
+            .when(is_on, |el| {
+                el.bg(theme::pill_active_bg()).text_color(theme::text())
+            })
+            .when(!is_on, |el| {
+                el.text_color(theme::muted())
+                    .hover(|style| style.bg(theme::hover()).text_color(theme::text()))
+            })
             .on_click(cx.listener(|detail, _, _, cx| detail.toggle_hide_viewed(cx)))
             .child(Checkbox::new(CheckState::from_bool(is_on)))
             .child(if self.side_panel_width() < 260. {
