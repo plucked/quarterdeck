@@ -1,6 +1,9 @@
 use gpui::{App, Context};
 use qd_cache::ReviewScope;
+use qd_github::PullRequestDiffStats;
 
+use super::detail_event::DetailEvent;
+use super::loaded_file::LoadedFile;
 use super::pull_request_detail::PullRequestDetail;
 use super::viewed_mark_destination::ViewedMarkDestination;
 use super::viewed_toggle::ViewedToggle;
@@ -66,5 +69,29 @@ impl PullRequestDetail {
         for toggle in toggles {
             toggle.record(scope.clone(), cx);
         }
+        self.emit_viewed_progress(scope, self.loaded_files(), cx);
+    }
+
+    /// Reports the current viewed file count and loaded diff summary for a
+    /// single-PR scope so the sidebar progress bar updates live.
+    pub(super) fn emit_viewed_progress(
+        &self,
+        scope: &ReviewScope,
+        files: &[LoadedFile],
+        cx: &mut Context<Self>,
+    ) {
+        let ReviewScope::PullRequest(pull_request_id) = *scope else {
+            return;
+        };
+        let diff_stats = PullRequestDiffStats {
+            additions: files.iter().map(|loaded| loaded.file.additions).sum(),
+            deletions: files.iter().map(|loaded| loaded.file.deletions).sum(),
+            changed_files: u64::try_from(files.len()).unwrap_or(u64::MAX),
+        };
+        cx.emit(DetailEvent::ViewedProgressChanged {
+            pull_request_id,
+            viewed_count: self.file_review.viewed_count(),
+            diff_stats,
+        });
     }
 }

@@ -8,13 +8,16 @@ use super::ReviewQueue;
 use super::pull_request_row_rendering::{render_brief_mark, short_relative_age};
 use super::queue_trees::LayerRail;
 use super::review_verdict_badge::ReviewVerdictBadge;
+use super::row_progress_rendering::{RowProgress, render_metrics_subline};
 use super::sidebar_rendering::card_row_frame_with_surface;
 use super::stack_group::{StackGroup, StackSource};
 use crate::controls::{FoldChevron, FoldState, NumberFlow, Pill, PillStyle, TextTooltip};
 use crate::count_as_f32::count_as_f32;
 use crate::theme;
 
-const ROW_HEIGHT: f32 = 34.;
+const SINGLE_LINE_ROW_HEIGHT: f32 = 34.;
+const TWO_LINE_ROW_HEIGHT: f32 = 44.;
+const TWO_LINE_NODE_CENTER_Y: f32 = 14.;
 const MIXED_DIVIDER_HEIGHT: f32 = 20.;
 const LANE_WIDTH: f32 = 14.;
 const MAX_RAIL_INDENT: f32 = 68.;
@@ -63,6 +66,7 @@ impl ReviewQueue {
                 viewer_review: pull_request.viewer_review,
             },
             is_selected: selected_id == Some(pull_request.id),
+            progress: self.row_progress(pull_request),
             pin: None,
         }
     }
@@ -70,6 +74,7 @@ impl ReviewQueue {
     /// What the row of `stack_layer`, layer of a stack in `repo` that the shown
     /// list lacks, shows.
     pub(super) fn other_layer_row(&self, repo: &RepoRef, stack_layer: &StackLayer) -> LayerRow {
+        let listed = self.lists().find_by_number(repo, stack_layer.number);
         LayerRow {
             number: stack_layer.number,
             id: SharedString::from(format!(
@@ -85,12 +90,23 @@ impl ReviewQueue {
             marks: LayerMarks {
                 show_review_badge: self.needs_review(repo, stack_layer.number),
                 has_brief: self.has_brief(repo, stack_layer.number),
-                viewer_review: self
-                    .lists()
-                    .find_by_number(repo, stack_layer.number)
-                    .and_then(|listed| listed.viewer_review),
+                viewer_review: listed.and_then(|pr| pr.viewer_review),
             },
             is_selected: self.is_selected(repo, stack_layer.number),
+            progress: listed
+                .and_then(|pr| self.row_progress(pr))
+                .or_else(|| {
+                    let stats = self
+                        .loaded_diff_stats
+                        .get(&stack_layer.pull_request_id)
+                        .copied()?;
+                    let viewed = self
+                        .viewed_counts
+                        .get(&stack_layer.pull_request_id)
+                        .copied()
+                        .unwrap_or(0);
+                    Some(RowProgress::new(stats, viewed))
+                }),
             pin: None,
         }
     }
@@ -252,6 +268,8 @@ fn render_rail(
     selected: bool,
     on_path: bool,
     hollow_bg: gpui::Rgba,
+    row_height: f32,
+    node_y: f32,
 ) -> impl IntoElement {
     let depth = rail.lanes.len();
     let pitch = LANE_WIDTH.min(MAX_RAIL_INDENT / count_as_f32(max_depth.max(1)));
@@ -262,7 +280,6 @@ fn render_rail(
     } else {
         wire_color
     };
-    let half = ROW_HEIGHT / 2.;
     let vertical = |lane, top, height, color| {
         div()
             .absolute()
@@ -276,39 +293,39 @@ fn render_rail(
         .relative()
         .flex_none()
         .w(px(x(depth) + 8.))
-        .h(px(ROW_HEIGHT));
+        .h(px(row_height));
     for (lane, continues) in rail.lanes.iter().enumerate() {
         if lane + 1 == depth {
-            let height = if *continues { ROW_HEIGHT } else { half };
+            let height = if *continues { row_height } else { node_y };
             gutter = gutter
                 .child(vertical(lane, 0., height, active_wire))
                 .child(
                     div()
                         .absolute()
                         .left(px(x(lane)))
-                        .top(px(half - 0.5))
+                        .top(px(node_y - 0.5))
                         .w(px(pitch))
                         .h(px(1.))
                         .bg(active_wire),
                 );
         } else if *continues {
-            gutter = gutter.child(vertical(lane, 0., ROW_HEIGHT, wire_color));
+            gutter = gutter.child(vertical(lane, 0., row_height, wire_color));
         }
     }
     let node_size = if selected { 8. } else { 7. };
     let node_radius = node_size / 2.;
     gutter
         .when(rail.straight_in, |g| {
-            g.child(vertical(depth, 0., half, active_wire))
+            g.child(vertical(depth, 0., node_y, active_wire))
         })
         .when(rail.straight_out, |g| {
-            g.child(vertical(depth, half, half, active_wire))
+            g.child(vertical(depth, node_y, row_height - node_y, active_wire))
         })
         .child(
             div()
                 .absolute()
                 .left(px(x(depth) - node_radius + 0.5))
-                .top(px(half - node_radius))
+                .top(px(node_y - node_radius))
                 .size(px(node_size))
                 .rounded_full()
                 .border(px(1.5))
@@ -422,6 +439,8 @@ pub(super) struct LayerRow {
     is_listed: bool,
     marks: LayerMarks,
     is_selected: bool,
+    /// Summary diff size and local viewed progress, when known.
+    progress: Option<RowProgress>,
     /// Its pin button, when its pull request is known.
     pin: Option<AnyElement>,
 }
@@ -496,7 +515,9 @@ pub(super) fn render_layer_row(
     }
 }
 
-/// The 34px single-line row itself: rail, `#number`, title, badges, age, pin.
+/// The stack layer row itself: tree rail + 2-line L4 layout (`#number` + title
+/// on line 1, `viewed/files` + `+add −del` on line 2) when diff stats are known,
+/// or a compact 34px single-line row while diff stats have not yet loaded.
 #[allow(clippy::too_many_arguments)]
 fn render_layer_row_body(
     row: LayerRow,
@@ -508,8 +529,21 @@ fn render_layer_row_body(
     parent_hint: Option<String>,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
-    let row_number = row.number;
+    let row_id = row.id.clone();
     let is_selected = row.is_selected;
+    let progress = row.progress;
+    let is_two_line = progress.is_some();
+    let row_height = if is_two_line {
+        TWO_LINE_ROW_HEIGHT
+    } else {
+        SINGLE_LINE_ROW_HEIGHT
+    };
+    let node_y = if is_two_line {
+        TWO_LINE_NODE_CENTER_Y
+    } else {
+        row_height / 2.
+    };
+    let is_viewed_complete = progress.is_some_and(RowProgress::is_complete);
     let meta_color = if is_selected {
         theme::selected_meta()
     } else {
@@ -519,6 +553,8 @@ fn render_layer_row_body(
         theme::text()
     } else if !row.is_listed {
         theme::muted()
+    } else if is_viewed_complete {
+        theme::queue_viewed_title()
     } else if row.is_draft {
         theme::draft_title()
     } else {
@@ -536,18 +572,56 @@ fn render_layer_row_body(
         (None, theme::hover())
     };
 
-    card_row_frame_with_surface(row.id, is_selected, rest_bg, hover_bg)
-        .when_some(parent_hint, |frame, hint| {
-            frame.tooltip(TextTooltip::builder(hint))
+    let tooltip = match (parent_hint, progress.map(RowProgress::tooltip_summary)) {
+        (Some(hint), Some(stats)) => Some(format!("{hint}\n{stats}")),
+        (Some(hint), None) => Some(hint),
+        (None, Some(stats)) => Some(stats),
+        (None, None) => None,
+    };
+
+    let top_line = render_layer_top_line(row, tab, meta_color, title_color);
+
+    card_row_frame_with_surface(row_id, is_selected, rest_bg, hover_bg, progress)
+        .when_some(tooltip, |frame, tip| {
+            frame.tooltip(TextTooltip::builder(tip))
         })
         .pl(px(4.))
         .pr(px(8.))
-        .h(px(ROW_HEIGHT))
+        .h(px(row_height))
         .flex()
         .items_center()
         .gap(px(6.))
         .on_click(on_click)
-        .child(render_rail(rail, max_depth, is_selected, on_path, hollow_bg))
+        .child(render_rail(
+            rail, max_depth, is_selected, on_path, hollow_bg, row_height, node_y,
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(2.))
+                .child(top_line)
+                .children(progress.map(|p| render_metrics_subline(p, is_selected))),
+        )
+}
+
+/// Line 1 of a stack layer row: `#number`, title, badges, age, and pin.
+fn render_layer_top_line(
+    row: LayerRow,
+    tab: QueueTab,
+    meta_color: gpui::Rgba,
+    title_color: gpui::Rgba,
+) -> gpui::Div {
+    let row_number = row.number;
+    let is_selected = row.is_selected;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .min_w_0()
         .child(
             div()
                 .relative()

@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use qd_github::{
-    Label, ListingDecision, PullRequest, PullRequestBranches, PullRequestState, RepoRef,
-    ReportedState, StackMembership, User,
+    Label, ListingDecision, PullRequest, PullRequestBranches, PullRequestDiffStats,
+    PullRequestState, RepoRef, ReportedState, StackMembership, User,
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 
@@ -39,7 +39,7 @@ struct WrittenState {
 const PULL_REQUEST_COLUMNS: &str = "p.id, p.repo_owner, p.repo_name, p.number, p.title, p.body,
     p.author_login, p.author_avatar_url, p.html_url, p.draft, p.created_at, p.updated_at,
     p.stack_number, p.stack_position, p.stack_size, p.stack_base_ref, p.head_ref, p.base_ref, p.viewer_review, p.head_repository, p.default_branch, p.head_oid, p.base_oid,
-    p.state";
+    p.state, p.additions, p.deletions, p.changed_files";
 
 impl GitHubCache {
     /// Replaces the members of a list with `pull_requests`, in that order,
@@ -109,6 +109,44 @@ impl GitHubCache {
             ],
         )?;
         Ok(())
+    }
+
+    /// Records diff size summary (`additions`, `deletions`, `changed_files`) on
+    /// cached pull request `id`. A pull request not cached is left alone.
+    pub fn set_diff_stats(&mut self, id: u64, stats: PullRequestDiffStats) -> Result<()> {
+        execute_cached(
+            self.connection(),
+            "UPDATE pull_requests SET additions = ?1, deletions = ?2, changed_files = ?3 WHERE id = ?4",
+            params![
+                sql_integer(stats.additions)?,
+                sql_integer(stats.deletions)?,
+                sql_integer(stats.changed_files)?,
+                sql_integer(id)?,
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Diff size summaries aggregated from cached `pr_files`, keyed by pull
+    /// request id, so previously opened PRs have immediate stats at startup.
+    pub fn cached_file_diff_stats(&self) -> Result<HashMap<u64, PullRequestDiffStats>> {
+        let mut statement = self.connection().prepare(
+            "SELECT pr_id, SUM(additions), SUM(deletions), COUNT(*)
+             FROM pr_files
+             GROUP BY pr_id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                read_u64(row, 0)?,
+                PullRequestDiffStats {
+                    additions: read_u64(row, 1)?,
+                    deletions: read_u64(row, 2)?,
+                    changed_files: read_u64(row, 3)?,
+                },
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<HashMap<_, _>>>()
+            .map_err(Into::into)
     }
 
     /// The cached pull request with GitHub id `id`, in a list or not.
@@ -289,15 +327,17 @@ fn upsert_pull_request_row(
 ) -> Result<()> {
     let stack = pull_request.stack.as_ref();
     let branches = pull_request.branches.as_ref();
+    let diff_stats = pull_request.diff_stats;
     execute_cached(
         transaction,
         "INSERT INTO pull_requests (
             id, repo_owner, repo_name, number, title, body, author_login,
             author_avatar_url, html_url, draft, created_at, updated_at, fetched_at,
             stack_number, stack_position, stack_size, stack_base_ref, head_ref, base_ref,
-            viewer_review, head_repository, default_branch, head_oid, base_oid, state)
+            viewer_review, head_repository, default_branch, head_oid, base_oid, state,
+            additions, deletions, changed_files)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
-            ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+            ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)
          ON CONFLICT (id) DO UPDATE SET
             repo_owner        = excluded.repo_owner,
             repo_name         = excluded.repo_name,
@@ -322,7 +362,10 @@ fn upsert_pull_request_row(
             default_branch = excluded.default_branch,
             head_oid = excluded.head_oid,
             base_oid = excluded.base_oid,
-            state = excluded.state",
+            state = excluded.state,
+            additions = excluded.additions,
+            deletions = excluded.deletions,
+            changed_files = excluded.changed_files",
         params![
             id,
             pull_request.repo.owner,
@@ -353,6 +396,9 @@ fn upsert_pull_request_row(
                 .and_then(|branch| branch.revision.as_ref())
                 .map(|rev| &rev.base_sha),
             pull_request_state_as_sql_text(written.state),
+            diff_stats.map(|stats| sql_integer(stats.additions)).transpose()?,
+            diff_stats.map(|stats| sql_integer(stats.deletions)).transpose()?,
+            diff_stats.map(|stats| sql_integer(stats.changed_files)).transpose()?,
         ],
     )?;
     Ok(())
@@ -387,7 +433,23 @@ fn pull_request_from_row(row: &Row<'_>) -> rusqlite::Result<PullRequest> {
             .get::<_, Option<String>>(18)?
             .as_deref()
             .and_then(viewer_review_from_sql_text),
+        diff_stats: diff_stats_from_row(row)?,
     })
+}
+
+/// The diff size summary columns of a pull request row; `None` unless all three are set.
+fn diff_stats_from_row(row: &Row<'_>) -> rusqlite::Result<Option<PullRequestDiffStats>> {
+    let additions: Option<i64> = row.get(24)?;
+    let deletions: Option<i64> = row.get(25)?;
+    let changed_files: Option<i64> = row.get(26)?;
+    let (Some(_), Some(_), Some(_)) = (additions, deletions, changed_files) else {
+        return Ok(None);
+    };
+    Ok(Some(PullRequestDiffStats {
+        additions: read_u64(row, 24)?,
+        deletions: read_u64(row, 25)?,
+        changed_files: read_u64(row, 26)?,
+    }))
 }
 
 /// The state column of a pull request row (its CHECK admits only the
@@ -509,6 +571,11 @@ mod tests {
             }),
         });
         stored.viewer_review = Some(qd_github::ViewerReview::ChangesRequested);
+        stored.diff_stats = Some(PullRequestDiffStats {
+            additions: 312,
+            deletions: 48,
+            changed_files: 8,
+        });
         stored.state = qd_github::PullRequestState::Merged;
         cache
             .replace_list(LIST, std::slice::from_ref(&stored))
@@ -601,6 +668,27 @@ mod tests {
                 .unwrap()
                 .map(|read| read.state),
             Some(qd_github::PullRequestState::Closed)
+        );
+    }
+
+    /// `set_diff_stats` updates a cached pull request's diff summary in place.
+    #[test]
+    fn set_diff_stats_updates_cached_row() {
+        let mut cache = GitHubCache::open_in_memory().unwrap();
+        cache
+            .replace_list(LIST, &[sample_pull_request(11, "t")])
+            .unwrap();
+        assert_eq!(cache.pull_request(11).unwrap().unwrap().diff_stats, None);
+
+        let stats = PullRequestDiffStats {
+            additions: 150,
+            deletions: 24,
+            changed_files: 6,
+        };
+        cache.set_diff_stats(11, stats).unwrap();
+        assert_eq!(
+            cache.pull_request(11).unwrap().unwrap().diff_stats,
+            Some(stats)
         );
     }
 }

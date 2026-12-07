@@ -301,6 +301,7 @@ mod tests {
             updated_at: String::new(),
             branches: None,
             viewer_review: None,
+            diff_stats: None,
             labels: Vec::new(),
             stack: stack.map(|(stack_number, position)| StackMembership {
                 number: stack_number,

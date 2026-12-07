@@ -64,6 +64,7 @@ mod tests {
             updated_at: updated_at.into(),
             branches: None,
             viewer_review: None,
+            diff_stats: None,
             labels: Vec::new(),
             stack: None,
         }

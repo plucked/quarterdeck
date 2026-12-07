@@ -228,6 +228,18 @@ impl UiStateRecorder {
             })
     }
 
+    /// Stored viewed file counts per pull request id, read at startup to render
+    /// sidebar review progress before individual pull requests are opened.
+    pub fn saved_viewed_counts(&self) -> std::collections::HashMap<u64, usize> {
+        self.store
+            .lock()
+            .viewed_counts_by_pull_request()
+            .unwrap_or_else(|error| {
+                report_unreadable::<()>("viewed file counts", &error);
+                std::collections::HashMap::new()
+            })
+    }
+
     /// Records the pinned pull requests (all of them, in pin order) and
     /// schedules a write.
     pub fn record_pinned_pull_requests(cx: &mut App, pins: Vec<PinnedPullRequest>) {

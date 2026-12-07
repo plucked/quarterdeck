@@ -26,6 +26,7 @@ pub(crate) fn sample_pull_request(id: u64, updated_at: &str) -> PullRequest {
         updated_at: updated_at.into(),
         branches: None,
         viewer_review: None,
+        diff_stats: None,
         labels: Vec::new(),
         stack: None,
     }

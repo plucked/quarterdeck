@@ -33,6 +33,7 @@ use super::refreshed_version::RefreshedVersion;
 use super::resolved_target::ResolvedTarget;
 use super::restore_phase::RestorePhase;
 use super::row_placement::RowPlacement;
+use super::row_progress_rendering::RowProgress;
 use super::row_repository_label::RowRepositoryLabel;
 use super::selection_origin::SelectionOrigin;
 use super::shown_pull_requests::ShownPullRequests;
@@ -78,6 +79,8 @@ struct SavedQueueState {
     pins: Vec<PinnedPullRequest>,
     /// Whether the pins read, so they may be written this session.
     pin_storage: PinStorage,
+    /// Stored viewed file counts per pull request id.
+    viewed_counts: HashMap<u64, usize>,
 }
 
 impl SavedQueueState {
@@ -96,6 +99,7 @@ impl SavedQueueState {
             others_filters: recorder.saved_others_filters(),
             pins,
             pin_storage,
+            viewed_counts: recorder.saved_viewed_counts(),
         }
     }
 }
@@ -188,6 +192,12 @@ pub struct ReviewQueue {
     detail: Entity<PullRequestDetail>,
     /// Which pull requests have a stored brief, marked in the sidebar.
     brief_index: BriefIndex,
+    /// Viewed file counts per pull request id (seeded from UI state, updated live).
+    pub(super) viewed_counts: HashMap<u64, usize>,
+    /// Diff stats derived from loaded files for pull requests opened this session.
+    pub(super) loaded_diff_stats: HashMap<u64, qd_github::PullRequestDiffStats>,
+    /// Background backfill of missing PR diff stats in small GraphQL batches.
+    pub(super) diff_stats_task: Option<Task<()>>,
     /// The read of `brief_index` in flight.
     brief_index_task: Option<Task<()>>,
     /// The saved selection, until the lists it is in have loaded.
@@ -313,6 +323,9 @@ impl ReviewQueue {
             stacks,
             stacks_task: None,
             brief_index: BriefIndex::default(),
+            viewed_counts: saved.viewed_counts,
+            loaded_diff_stats: HashMap::new(),
+            diff_stats_task: None,
             brief_index_task: None,
             others_tab: OthersTab::new(
                 AppSettings::watched_repositories(cx).to_vec(),
@@ -330,14 +343,34 @@ impl ReviewQueue {
                 search_subscription,
             ],
         };
-        queue.update_shown_lists();
-        queue.request_author_avatars(cx);
-        queue.rebuild_rows();
-        queue.restore_selection(RestorePhase::Cached, cx);
-        queue.select_startup_default(RestorePhase::Cached, cx);
-        queue.refresh(cx);
-        queue.load_brief_index(cx);
+        queue.initialize_view(cx);
         queue
+    }
+
+    /// Populates initial rows, restores saved selection, and kicks off background loads.
+    fn initialize_view(&mut self, cx: &mut Context<Self>) {
+        self.loaded_diff_stats = self
+            .services
+            .cache
+            .lock()
+            .cached_file_diff_stats()
+            .unwrap_or_default();
+        self.update_shown_lists();
+        self.request_author_avatars(cx);
+        self.rebuild_rows();
+        self.restore_selection(RestorePhase::Cached, cx);
+        self.select_startup_default(RestorePhase::Cached, cx);
+        self.refresh(cx);
+        self.load_brief_index(cx);
+    }
+
+    /// Summary diff size and local viewed progress for `pull_request`, when known.
+    pub(super) fn row_progress(&self, pull_request: &PullRequest) -> Option<RowProgress> {
+        let stats = pull_request
+            .diff_stats
+            .or_else(|| self.loaded_diff_stats.get(&pull_request.id).copied())?;
+        let viewed = self.viewed_counts.get(&pull_request.id).copied().unwrap_or(0);
+        Some(RowProgress::new(stats, viewed))
     }
 
     /// Reads which pull requests have a stored brief, on the background
@@ -722,6 +755,7 @@ impl ReviewQueue {
         self.rebuild_rows();
         self.scroll_to_selection();
         self.record_view_state(cx);
+        self.backfill_diff_stats(cx);
         cx.notify();
     }
 

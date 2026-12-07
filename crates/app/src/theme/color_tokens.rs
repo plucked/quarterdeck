@@ -97,6 +97,16 @@ color_tokens! {
     active_file_border,
     /// Active diff file header background tint (`mix(surface, accent, 0.07)`).
     active_file_header_bg,
+    /// In-progress sidebar row viewed backdrop (`text` at 8% opacity).
+    queue_progress_bg,
+    /// In-progress selected sidebar row viewed backdrop (`text` at 11% opacity).
+    queue_progress_selected_bg,
+    /// Fully viewed sidebar row backdrop (`success` at 8% opacity).
+    queue_progress_done_bg,
+    /// Fully viewed selected sidebar row backdrop (`success` at 11% opacity).
+    queue_progress_done_selected_bg,
+    /// Softened title color for fully viewed unselected PR rows (`mix(text, muted, 0.30)`).
+    queue_viewed_title,
     /// Soft interior row divider inside grouped cards (`border` at 50% opacity).
     card_divider,
     /// Grouped card header strip background (`mix(panel, sidebar, 0.16)`).

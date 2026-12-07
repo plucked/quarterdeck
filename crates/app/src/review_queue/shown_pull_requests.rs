@@ -114,6 +114,7 @@ mod tests {
             stack: None,
             branches: None,
             viewer_review: None,
+            diff_stats: None,
         }
     }
 

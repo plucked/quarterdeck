@@ -109,6 +109,7 @@ mod tests {
                 ..Default::default()
             }),
             viewer_review: None,
+            diff_stats: None,
         }
     }
 

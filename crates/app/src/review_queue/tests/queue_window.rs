@@ -51,6 +51,7 @@ pub(super) fn pull_request(name: &str, number: u64, title: &str, head: &str) -> 
             revision: None,
         }),
         viewer_review: None,
+        diff_stats: None,
     }
 }
 

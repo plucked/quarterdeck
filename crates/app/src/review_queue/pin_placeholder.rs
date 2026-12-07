@@ -29,5 +29,6 @@ pub fn pin_placeholder(pin: &PinnedPullRequest) -> PullRequest {
         stack: None,
         branches: None,
         viewer_review: None,
+        diff_stats: None,
     }
 }

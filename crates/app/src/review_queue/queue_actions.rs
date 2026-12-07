@@ -34,6 +34,28 @@ impl ReviewQueue {
             } => self.on_pull_request_finished(*id, *state, finished_at, cx),
             DetailEvent::TargetChanged => cx.notify(),
             DetailEvent::BriefStored => self.load_brief_index(cx),
+            DetailEvent::ViewedProgressChanged {
+                pull_request_id,
+                viewed_count,
+                diff_stats,
+            } => {
+                let id = *pull_request_id;
+                let stats = *diff_stats;
+                let stats_changed = self.loaded_diff_stats.insert(id, stats) != Some(stats);
+                self.viewed_counts.insert(id, *viewed_count);
+                if stats_changed {
+                    let updates = std::collections::HashMap::from([(id, stats)]);
+                    self.fetched.apply_diff_stats(&updates);
+                    self.lists.apply_diff_stats(&updates);
+                    let cache = self.services.cache.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ = cache.lock().set_diff_stats(id, stats);
+                        })
+                        .detach();
+                }
+                cx.notify();
+            }
         }
     }
 

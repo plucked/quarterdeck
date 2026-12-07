@@ -29,4 +29,11 @@ pub enum DetailEvent {
     /// A brief was written and stored; the sidebar marks pull requests
     /// that have one.
     BriefStored,
+    /// Viewed file progress or loaded diff counts changed for a pull request;
+    /// the sidebar updates its background progress fill and metrics live.
+    ViewedProgressChanged {
+        pull_request_id: u64,
+        viewed_count: usize,
+        diff_stats: qd_github::PullRequestDiffStats,
+    },
 }

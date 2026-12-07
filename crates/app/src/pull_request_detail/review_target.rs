@@ -128,6 +128,7 @@ mod tests {
             updated_at: String::new(),
             branches: None,
             viewer_review: None,
+            diff_stats: None,
             labels: Vec::new(),
             stack: is_stacked.then(|| StackMembership {
                 number: 9,

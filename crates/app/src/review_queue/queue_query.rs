@@ -164,6 +164,7 @@ mod tests {
                 revision: None,
             }),
             viewer_review: None,
+            diff_stats: None,
         }
     }
 

@@ -154,6 +154,7 @@ impl ReviewQueue {
             },
             cx,
         );
+        self.backfill_diff_stats(cx);
     }
 
     /// Shows others' refreshed pull requests and ends the refresh.
@@ -171,6 +172,7 @@ impl ReviewQueue {
         };
         self.replace_lists(lists, cx);
         self.finish_refresh(None, others.throttle, cx);
+        self.backfill_diff_stats(cx);
     }
 
     /// Ends a refresh: says why it failed (`failure`), holds the next one
@@ -315,6 +317,21 @@ impl ReviewQueue {
         let pinned_changed = fetched.reconcile_pinned();
         self.hidden_branch_rules = AppSettings::hidden_branch_rules(cx).to_vec();
         let lists = without_hidden_branches(&fetched, &self.hidden_branch_rules);
+        // Drop cached in-memory diff stats for any PR whose git revision changed.
+        for pull_request in fetched.iter() {
+            let new_rev = pull_request
+                .branches
+                .as_ref()
+                .and_then(|b| b.revision.as_ref());
+            let old_rev = self
+                .fetched
+                .find_by_id(pull_request.id)
+                .and_then(|old| old.branches.as_ref())
+                .and_then(|b| b.revision.as_ref());
+            if new_rev.is_some() && old_rev.is_some() && new_rev != old_rev {
+                self.loaded_diff_stats.remove(&pull_request.id);
+            }
+        }
         self.fetched = fetched;
         let refreshed = self
             .selected

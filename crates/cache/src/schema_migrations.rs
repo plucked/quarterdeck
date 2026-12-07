@@ -890,6 +890,12 @@ const SCHEMA_MIGRATIONS: &[&str] = &[
         (SELECT queue_tab FROM saved_queue_tab WHERE saved_queue_tab.id = review_queue_view.id);
     DROP TABLE saved_queue_tab;
 ",
+    r"
+    -- Diff size summary per pull request, populated alongside branches and review from GraphQL.
+    ALTER TABLE pull_requests ADD COLUMN additions INTEGER CHECK (additions IS NULL OR additions >= 0);
+    ALTER TABLE pull_requests ADD COLUMN deletions INTEGER CHECK (deletions IS NULL OR deletions >= 0);
+    ALTER TABLE pull_requests ADD COLUMN changed_files INTEGER CHECK (changed_files IS NULL OR changed_files >= 0);
+",
 ];
 
 /// Applies every migration newer than the database's `user_version`, each in

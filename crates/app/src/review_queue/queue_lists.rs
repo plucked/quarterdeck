@@ -1,6 +1,6 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use qd_github::{PullRequest, RepoRef};
+use qd_github::{PullRequest, PullRequestDiffStats, RepoRef};
 
 /// The queue's lists: the viewer's own pull requests, those that request
 /// the viewer's review, others' the viewer has reviewed (GitHub takes the
@@ -54,6 +54,29 @@ impl QueueLists {
             pull_request.number == number && pull_request.repo.is_same_as(repo)
         })
     }
+
+    /// Updates `diff_stats` on every pull request in any list whose id is in `updates`.
+    pub fn apply_diff_stats(&mut self, updates: &HashMap<u64, PullRequestDiffStats>) -> bool {
+        let mut changed = false;
+        for list in [
+            &mut self.authored,
+            &mut self.review_requested,
+            &mut self.reviewed,
+            &mut self.others,
+            &mut self.opened,
+            &mut self.pinned,
+        ] {
+            for pull_request in list {
+                if let Some(&stats) = updates.get(&pull_request.id)
+                    && pull_request.diff_stats != Some(stats)
+                {
+                    pull_request.diff_stats = Some(stats);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
 }
 
 #[cfg(test)]
@@ -84,6 +107,7 @@ mod tests {
             stack: None,
             branches: None,
             viewer_review: None,
+            diff_stats: None,
         }
     }
 

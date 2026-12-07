@@ -113,11 +113,19 @@ impl GitHubClient {
         self.fill_missing_branches(repo, &mut pull_requests)?;
         let known_by_id: std::collections::HashMap<_, _> =
             known.iter().map(|pr| (pr.id, pr)).collect();
-        for pr in pull_requests.iter_mut().filter(|pr| pr.branches.is_none()) {
+        for pr in &mut pull_requests {
             if let Some(previous) = known_by_id.get(&pr.id) {
-                pr.branches.clone_from(&previous.branches);
-                pr.stack.clone_from(&previous.stack);
-                pr.viewer_review = previous.viewer_review;
+                if pr.branches.is_none() {
+                    pr.branches.clone_from(&previous.branches);
+                    pr.stack.clone_from(&previous.stack);
+                    pr.viewer_review = previous.viewer_review;
+                }
+                if pr.diff_stats.is_none()
+                    && let Some(stats) = previous.diff_stats
+                    && has_same_diff_revision(pr, previous)
+                {
+                    pr.diff_stats = Some(stats);
+                }
             }
         }
         Ok(OtherPullRequestsUpdate {
@@ -208,6 +216,17 @@ impl GitHubClient {
             },
         )?;
         Ok(RepositoryIssues { items, is_complete })
+    }
+}
+
+/// Whether `current` and `previous` point at the same git diff, so cached
+/// `diff_stats` stay valid across refreshes.
+fn has_same_diff_revision(current: &PullRequest, previous: &PullRequest) -> bool {
+    let current_rev = current.branches.as_ref().and_then(|b| b.revision.as_ref());
+    let previous_rev = previous.branches.as_ref().and_then(|b| b.revision.as_ref());
+    match (current_rev, previous_rev) {
+        (Some(a), Some(b)) => a == b,
+        _ => current.updated_at == previous.updated_at,
     }
 }
 

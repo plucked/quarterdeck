@@ -1,7 +1,9 @@
+use std::collections::HashMap;
+
 use anyhow::Result;
 use rusqlite::{Connection, params};
 
-use crate::sql_integers::sql_integer;
+use crate::sql_integers::{read_u64, sql_integer};
 use crate::{PatchFingerprint, ReviewScope, UiStateStore, ViewedFile};
 
 impl UiStateStore {
@@ -68,6 +70,19 @@ impl UiStateStore {
             )?,
         };
         Ok(())
+    }
+
+    /// Number of stored viewed file marks per pull request id.
+    pub fn viewed_counts_by_pull_request(&self) -> Result<HashMap<u64, usize>> {
+        let mut statement = self
+            .connection()
+            .prepare("SELECT pr_id, COUNT(*) FROM viewed_files GROUP BY pr_id")?;
+        let rows = statement.query_map([], |row| {
+            let pr_id = read_u64(row, 0)?;
+            let count = usize::try_from(read_u64(row, 1)?).unwrap_or(usize::MAX);
+            Ok((pr_id, count))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Removes a file's viewed mark in `scope`; nothing happens when it has none.
@@ -142,9 +157,17 @@ mod tests {
             store.viewed_files(&first).unwrap(),
             [viewed("a.rs", 11), viewed("b.rs", 20)]
         );
+        assert_eq!(
+            store.viewed_counts_by_pull_request().unwrap(),
+            HashMap::from([(1, 2), (2, 1)])
+        );
 
         store.unmark_file_viewed(&first, "a.rs").unwrap();
         assert_eq!(store.viewed_files(&first).unwrap(), [viewed("b.rs", 20)]);
+        assert_eq!(
+            store.viewed_counts_by_pull_request().unwrap(),
+            HashMap::from([(1, 1), (2, 1)])
+        );
     }
 
     /// Combined marks belong to their range of layers alone.

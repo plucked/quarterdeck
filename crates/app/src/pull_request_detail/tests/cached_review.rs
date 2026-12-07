@@ -30,6 +30,7 @@ pub(in crate::pull_request_detail) fn pull_request(id: u64, version: &str) -> Pu
         stack: None,
         branches: None,
         viewer_review: None,
+        diff_stats: None,
     }
 }
 

@@ -5,8 +5,9 @@ use qd_github::{PullRequest, PullRequestState};
 use super::ReviewQueue;
 use super::pin_button::{PinMark, render_pin_button};
 use super::review_verdict_badge::ReviewVerdictBadge;
+use super::row_progress_rendering::{RowProgress, render_metrics_subline};
 use super::row_repository_label::RowRepositoryLabel;
-use super::sidebar_rendering::{QUEUE_ROW_GROUP, card_row_frame};
+use super::sidebar_rendering::{QUEUE_ROW_GROUP, card_row_frame_with_surface};
 use crate::controls::{NumberFlow, Pill, StartCroppedText, TextTooltip};
 use crate::display_text::relative_age;
 use crate::theme;
@@ -45,6 +46,8 @@ pub(super) struct RowMarks {
     /// GitHub answered 404 or 410 when its pin was read this session: a
     /// quiet "Not found" says so, as its pin is not read again.
     pub is_pin_not_found: bool,
+    /// Summary diff size and local viewed progress, when known.
+    pub progress: Option<RowProgress>,
 }
 
 /// Where a pull request stands, as its sidebar row shows it.
@@ -66,9 +69,12 @@ impl RowState {
         }
     }
 
-    fn title_color(self, is_selected: bool) -> gpui::Rgba {
+    fn title_color(self, is_selected: bool, is_viewed_complete: bool) -> gpui::Rgba {
         if is_selected {
             return theme::text();
+        }
+        if is_viewed_complete {
+            return theme::queue_viewed_title();
         }
         match self {
             Self::Open | Self::Closed | Self::Merged => theme::text(),
@@ -103,12 +109,13 @@ pub(super) fn short_relative_age(updated_at: &str, now: i64) -> String {
 }
 
 /// One standalone, opened or pinned pull request in the locked-in `C2 Soft`
-/// triage layout:
-/// - Line 1: 7px status dot, single-line title, compact badges, short age,
-///   in-flow pin button (and `×` remove on Opened rows).
-/// - Line 2 (indented 13px to align under the title): monospace `#number`
-///   (or `repo#number` in flat lists), optional `· author` (omitted on Mine),
-///   and `· head_branch`.
+/// + `[CHG-009]` L4 triage layout:
+/// - Background: V3 Stronger Tint vertical viewed progress fill.
+/// - Line 1: 7px status dot, `#number` (or `repo#number` in flat lists),
+///   single-line title, compact badges, short age, in-flow pin button.
+/// - Line 2 (indented 13px): optional `author` (omitted on Mine) and `head_branch`.
+/// - Line 3 (indented 13px, when diff stats are known): `viewed/files` on the
+///   left and `+add −del` on the right.
 pub(super) fn render_pull_request_row(
     tab: QueueTab,
     pull_request: &PullRequest,
@@ -118,32 +125,51 @@ pub(super) fn render_pull_request_row(
     cx: &mut Context<ReviewQueue>,
 ) -> AnyElement {
     let number = pull_request.number;
-    let branch_tip = pull_request
-        .branches
-        .as_ref()
-        .map(|b| format!("{} ← {}", b.base_ref, b.head_ref));
+    let tooltip = match (
+        pull_request
+            .branches
+            .as_ref()
+            .map(|b| format!("{} ← {}", b.base_ref, b.head_ref)),
+        marks.progress.map(RowProgress::tooltip_summary),
+    ) {
+        (Some(branch), Some(stats)) => Some(format!("{branch}\n{stats}")),
+        (Some(branch), None) => Some(branch),
+        (None, Some(stats)) => Some(stats),
+        (None, None) => None,
+    };
 
-    card_row_frame(("pull-request", pull_request.id), marks.is_selected)
-        .debug_selector(move || format!("queue-pull-request-{number}"))
-        .when_some(branch_tip, |row, tip| row.tooltip(TextTooltip::builder(tip)))
-        .px(px(10.))
-        .py(px(7.))
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .on_click(cx.listener(move |queue, _, _, cx| match source {
-            RowSource::Shown(index) => queue.select(index, cx),
-            RowSource::Opened(id) => {
-                #[cfg(test)]
-                {
-                    queue.opened_row_clicks += 1;
-                }
-                queue.select_opened(id, cx);
+    card_row_frame_with_surface(
+        ("pull-request", pull_request.id),
+        marks.is_selected,
+        None,
+        theme::hover(),
+        marks.progress,
+    )
+    .debug_selector(move || format!("queue-pull-request-{number}"))
+    .when_some(tooltip, |row, tip| row.tooltip(TextTooltip::builder(tip)))
+    .px(px(10.))
+    .py(px(7.))
+    .flex()
+    .flex_col()
+    .gap(px(2.))
+    .on_click(cx.listener(move |queue, _, _, cx| match source {
+        RowSource::Shown(index) => queue.select(index, cx),
+        RowSource::Opened(id) => {
+            #[cfg(test)]
+            {
+                queue.opened_row_clicks += 1;
             }
-        }))
-        .child(render_title_line(tab, pull_request, source, marks, now, cx))
-        .child(render_meta_line(tab, pull_request, source, marks))
-        .into_any_element()
+            queue.select_opened(id, cx);
+        }
+    }))
+    .child(render_title_line(tab, pull_request, source, marks, now, cx))
+    .children(render_branch_meta_line(tab, pull_request, source, marks.is_selected))
+    .children(
+        marks
+            .progress
+            .map(|progress| render_metrics_subline(progress, marks.is_selected).pl(px(SUB_ROW_INDENT))),
+    )
+    .into_any_element()
 }
 
 /// Line 1 of a PR row: status dot, truncated title, badges, short age, pin/remove.
@@ -172,6 +198,8 @@ fn render_title_line(
         theme::hover()
     };
 
+    let is_viewed_complete = marks.progress.is_some_and(RowProgress::is_complete);
+
     div()
         .h(px(20.))
         .flex()
@@ -179,6 +207,7 @@ fn render_title_line(
         .gap(px(6.))
         .min_w_0()
         .child(state.render_dot())
+        .child(render_reference(pull_request, marks.repository, is_selected))
         .child(
             div()
                 .flex_1()
@@ -190,7 +219,7 @@ fn render_title_line(
                 } else {
                     FontWeight::MEDIUM
                 })
-                .text_color(state.title_color(is_selected))
+                .text_color(state.title_color(is_selected, is_viewed_complete))
                 .truncate()
                 .child(pull_request.title.clone()),
         )
@@ -204,69 +233,88 @@ fn render_title_line(
         .when(marks.is_pin_not_found, |row| {
             row.child(render_not_found_mark(pull_request.id, pull_request.number))
         })
-        .when(pinned_inline, |row| {
-            row.child(
-                div()
-                    .relative()
-                    .top(px(0.5))
-                    .flex_none()
-                    .text_size(px(11.))
-                    .line_height(px(14.))
-                    .text_color(meta_color)
-                    .child(NumberFlow::label(age.clone())),
-            )
-            .child(render_pin_button(pull_request.id, marks.pin, cx))
-        })
-        .when(!pinned_inline, |row| {
-            row.child(
-                div()
-                    .relative()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .relative()
-                            .top(px(0.5))
-                            .flex_none()
-                            .text_size(px(11.))
-                            .line_height(px(14.))
-                            .text_color(meta_color)
-                            .group_hover(QUEUE_ROW_GROUP, |s| s.opacity(0.))
-                            .child(NumberFlow::label(age)),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .right_0()
-                            .top_0()
-                            .bottom_0()
-                            .pl(px(4.))
-                            .bg(action_bg)
-                            .flex()
-                            .items_center()
-                            .gap(px(2.))
-                            .opacity(0.)
-                            .group_hover(QUEUE_ROW_GROUP, |s| s.opacity(1.))
-                            .child(render_pin_button(pull_request.id, marks.pin, cx))
-                            .children(match source {
-                                RowSource::Shown(_) => None,
-                                RowSource::Opened(id) => Some(render_remove_button(id, cx)),
-                            }),
-                    ),
-            )
-        })
+        .child(render_title_trailing(
+            pull_request.id,
+            source,
+            marks,
+            age,
+            meta_color,
+            pinned_inline,
+            action_bg,
+            cx,
+        ))
 }
 
-/// Line 2 of a PR row, indented under the title: `#number [· author] [· head_ref]`.
-fn render_meta_line(
+#[allow(clippy::too_many_arguments)]
+fn render_title_trailing(
+    pull_request_id: u64,
+    source: RowSource,
+    marks: RowMarks,
+    age: String,
+    meta_color: gpui::Rgba,
+    pinned_inline: bool,
+    action_bg: gpui::Rgba,
+    cx: &mut Context<ReviewQueue>,
+) -> impl IntoElement {
+    let age_label = div()
+        .relative()
+        .top(px(0.5))
+        .flex_none()
+        .text_size(px(11.))
+        .line_height(px(14.))
+        .text_color(meta_color);
+
+    if pinned_inline {
+        return div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(age_label.child(NumberFlow::label(age)))
+            .child(render_pin_button(pull_request_id, marks.pin, cx));
+    }
+
+    div()
+        .relative()
+        .flex_none()
+        .flex()
+        .items_center()
+        .child(
+            age_label
+                .group_hover(QUEUE_ROW_GROUP, |s| s.opacity(0.))
+                .child(NumberFlow::label(age)),
+        )
+        .child(
+            div()
+                .absolute()
+                .right_0()
+                .top_0()
+                .bottom_0()
+                .pl(px(4.))
+                .bg(action_bg)
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .opacity(0.)
+                .group_hover(QUEUE_ROW_GROUP, |s| s.opacity(1.))
+                .child(render_pin_button(pull_request_id, marks.pin, cx))
+                .children(match source {
+                    RowSource::Shown(_) => None,
+                    RowSource::Opened(id) => Some(render_remove_button(id, cx)),
+                }),
+        )
+}
+
+/// Line 2 of a single PR row, indented under `#number`/title:
+/// optional `author` (omitted on Mine) and `head_branch`.
+fn render_branch_meta_line(
     tab: QueueTab,
     pull_request: &PullRequest,
     source: RowSource,
-    marks: RowMarks,
-) -> impl IntoElement {
-    let is_selected = marks.is_selected;
+    is_selected: bool,
+) -> Option<gpui::Div> {
     let show_author = tab != QueueTab::Authored || matches!(source, RowSource::Opened(_));
+    let author = show_author.then_some(pull_request.author.login.as_str());
     let meta_color = if is_selected {
         theme::selected_meta()
     } else {
@@ -277,45 +325,51 @@ fn render_meta_line(
     } else {
         theme::branch_meta()
     };
+    let head_ref = pull_request
+        .branches
+        .as_ref()
+        .map(|branches| branches.head_ref.clone());
+    if author.is_none() && head_ref.is_none() {
+        return None;
+    }
 
-    div()
-        .pl(px(SUB_ROW_INDENT))
-        .flex()
-        .items_center()
-        .gap(px(5.))
-        .min_w_0()
-        .line_height(px(14.))
-        .child(render_reference(pull_request, marks.repository, is_selected))
-        .when(show_author, |sub| {
-            sub.child(render_sep_dot(is_selected)).child(
+    Some(
+        div()
+            .pl(px(SUB_ROW_INDENT))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .min_w_0()
+            .line_height(px(14.))
+            .children(author.map(|login| {
                 div()
                     .flex_none()
                     .text_size(px(11.))
                     .line_height(px(14.))
                     .text_color(meta_color)
-                    .child(pull_request.author.login.clone()),
-            )
-        })
-        .children(pull_request.branches.as_ref().map(|branches| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .child(render_sep_dot(is_selected))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_family(theme::MONO_FONT)
-                        .text_size(px(11.))
-                        .line_height(px(14.))
-                        .text_color(branch_color)
-                        .truncate()
-                        .child(SharedString::from(branches.head_ref.clone())),
-                )
-        }))
+                    .child(login.to_owned())
+            }))
+            .children(head_ref.map(|head_ref| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .when(author.is_some(), |el| el.child(render_sep_dot(is_selected)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_family(theme::MONO_FONT)
+                            .text_size(px(11.))
+                            .line_height(px(14.))
+                            .text_color(branch_color)
+                            .truncate()
+                            .child(SharedString::from(head_ref)),
+                    )
+            })),
+    )
 }
 
 fn render_sep_dot(is_selected: bool) -> impl IntoElement {

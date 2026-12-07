@@ -3,7 +3,8 @@ use std::time::Duration;
 
 use qd_cache::{PinnedPullRequest, PullRequestListKey};
 use qd_github::{
-    GitHubClient, PullRequest, PullRequestBranches, RepoRef, StackMembership, ViewerReview,
+    GitHubClient, PullRequest, PullRequestBranches, PullRequestDiffStats, RepoRef, StackMembership,
+    ViewerReview,
 };
 
 use super::queue_lists::QueueLists;
@@ -17,6 +18,7 @@ pub struct ListedDetails {
     pub branches: Option<PullRequestBranches>,
     pub viewer_review: Option<ViewerReview>,
     pub stack: Option<StackMembership>,
+    pub diff_stats: Option<PullRequestDiffStats>,
 }
 
 /// Listed details by repository and pull request number.
@@ -93,6 +95,7 @@ pub fn known_details(lists: &QueueLists) -> DetailsByNumber {
                 branches: pull_request.branches.clone(),
                 viewer_review: pull_request.viewer_review,
                 stack: pull_request.stack.clone(),
+                diff_stats: pull_request.diff_stats,
             };
             ((pull_request.repo.clone(), pull_request.number), details)
         })
@@ -127,12 +130,17 @@ pub fn fetch_own_lists(
             details_error = Some(error.to_string());
         }
         for pr in prs.into_iter().filter(|pr| pr.branches.is_some()) {
+            let key = (repo.clone(), pr.number);
+            let carried_diff_stats = details
+                .get(&key)
+                .and_then(|previous| carried_stats(previous, pr.branches.as_ref()));
             details.insert(
-                (repo.clone(), pr.number),
+                key,
                 ListedDetails {
                     branches: pr.branches,
                     viewer_review: pr.viewer_review,
                     stack: pr.stack,
+                    diff_stats: pr.diff_stats.or(carried_diff_stats),
                 },
             );
         }
@@ -155,6 +163,19 @@ pub fn fetch_own_lists(
     })
 }
 
+/// Keeps `previous.diff_stats` when `current` points at the same git diff
+/// revision (same `head_sha` and `base_sha`), avoiding redundant GraphQL diff
+/// stats lookups on unchanged pull requests.
+fn carried_stats(
+    previous: &ListedDetails,
+    current_branches: Option<&PullRequestBranches>,
+) -> Option<PullRequestDiffStats> {
+    let stats = previous.diff_stats?;
+    let prev_rev = previous.branches.as_ref()?.revision.as_ref()?;
+    let curr_rev = current_branches?.revision.as_ref()?;
+    (prev_rev == curr_rev).then_some(stats)
+}
+
 /// Sets each of `pull_requests`' branches, viewer review and stack
 /// membership from `details` (no membership for a standalone one).
 fn fill_details(pull_requests: &mut [PullRequest], details: &DetailsByNumber) {
@@ -166,6 +187,7 @@ fn fill_details(pull_requests: &mut [PullRequest], details: &DetailsByNumber) {
         pull_request.branches = found.branches;
         pull_request.viewer_review = found.viewer_review;
         pull_request.stack = found.stack;
+        pull_request.diff_stats = found.diff_stats;
     }
 }
 

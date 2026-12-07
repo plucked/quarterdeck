@@ -1,5 +1,6 @@
 use crate::{
-    Label, PullRequestBranches, PullRequestState, RepoRef, StackMembership, User, ViewerReview,
+    Label, PullRequestBranches, PullRequestDiffStats, PullRequestState, RepoRef, StackMembership,
+    User, ViewerReview,
 };
 
 /// A pull request, normalized from the search API's issue shape, with its
@@ -33,4 +34,7 @@ pub struct PullRequest {
     /// The viewer's latest submitted review; `None` when the viewer has
     /// not reviewed it (or until GraphQL answered, like `branches`).
     pub viewer_review: Option<ViewerReview>,
+    /// Lines added/removed and changed file count; `None` until GraphQL
+    /// answered (or files were loaded).
+    pub diff_stats: Option<PullRequestDiffStats>,
 }

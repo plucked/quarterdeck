@@ -177,6 +177,7 @@ impl PullRequestDetail {
             &fetched.viewed_marks,
             self.diff_settings.large_diffs,
         );
+        self.emit_viewed_progress(&fetched.scope, &fetched.files, cx);
         self.viewed_scope = Some(fetched.scope);
         self.review.comments.notes = fetched.notes;
         // Single comments kept as drafts while this scope loaded show now.

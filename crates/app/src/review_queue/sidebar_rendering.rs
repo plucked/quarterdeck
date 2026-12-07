@@ -9,6 +9,7 @@ use super::pull_request_row_rendering::{RowMarks, RowSource, render_pull_request
 use super::queue_row::QueueRow;
 use super::refresh_status::RefreshStatus;
 use super::repo_group::RepoGroup;
+use super::row_progress_rendering::{RowProgress, render_viewed_progress_backdrop};
 use super::stack_group::StackSource;
 use super::stack_key::StackKey;
 use super::stack_row_rendering::{
@@ -583,6 +584,7 @@ impl ReviewQueue {
             has_brief: self.has_brief(&pull_request.repo, pull_request.number),
             pin: PinMark::of(self.lists().find_pinned(pull_request.id)),
             is_pin_not_found: self.pinned_read.not_found.contains(&pull_request.id),
+            progress: self.row_progress(pull_request),
         }
     }
 }
@@ -602,24 +604,33 @@ pub(super) fn card_row_frame(
     id: impl Into<gpui::ElementId>,
     is_selected: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    card_row_frame_with_surface(id, is_selected, None, theme::hover())
+    card_row_frame_with_surface(id, is_selected, None, theme::hover(), None)
 }
 
 /// Shared selectable row chrome inside a grouped card with a custom unselected
-/// surface and hover color (calling `.hover(...)` at most once per `Div`).
+/// surface, hover color, and optional `[CHG-009]` background viewed progress fill
+/// (calling `.hover(...)` at most once per `Div`).
 pub(super) fn card_row_frame_with_surface(
     id: impl Into<gpui::ElementId>,
     is_selected: bool,
     rest_bg: Option<gpui::Rgba>,
     hover_bg: gpui::Rgba,
+    progress: Option<RowProgress>,
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .relative()
+        .overflow_hidden()
         .group(QUEUE_ROW_GROUP)
         .cursor_pointer()
+        .when(is_selected, |row| row.bg(theme::selected()))
+        .when(!is_selected, |row| {
+            row.when_some(rest_bg, gpui::Styled::bg)
+                .hover(move |style| style.bg(hover_bg))
+        })
+        .children(render_viewed_progress_backdrop(progress, is_selected))
         .when(is_selected, |row| {
-            row.bg(theme::selected()).child(
+            row.child(
                 div()
                     .absolute()
                     .left_0()
@@ -628,10 +639,6 @@ pub(super) fn card_row_frame_with_surface(
                     .w(px(2.))
                     .bg(theme::accent()),
             )
-        })
-        .when(!is_selected, |row| {
-            row.when_some(rest_bg, gpui::Styled::bg)
-                .hover(move |style| style.bg(hover_bg))
         })
 }
 

@@ -99,6 +99,17 @@ pub fn read_pinned(
             pull_request.branches.clone_from(&known.branches);
             pull_request.stack.clone_from(&known.stack);
             pull_request.viewer_review = known.viewer_review;
+            pull_request.diff_stats = known.diff_stats;
+        } else if pull_request.diff_stats.is_none() {
+            let same_revision = pull_request
+                .branches
+                .as_ref()
+                .and_then(|b| b.revision.as_ref())
+                .zip(known.branches.as_ref().and_then(|b| b.revision.as_ref()))
+                .is_some_and(|(a, b)| a == b);
+            if same_revision {
+                pull_request.diff_stats = known.diff_stats;
+            }
         }
         reading.pull_requests.push(pull_request);
     }
@@ -179,6 +190,7 @@ mod tests {
             stack: None,
             branches: None,
             viewer_review: None,
+            diff_stats: None,
         }
     }
 
