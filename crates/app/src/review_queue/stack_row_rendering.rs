@@ -8,7 +8,7 @@ use super::ReviewQueue;
 use super::pull_request_row_rendering::{render_brief_mark, short_relative_age};
 use super::queue_trees::LayerRail;
 use super::review_verdict_badge::ReviewVerdictBadge;
-use super::sidebar_rendering::card_row_frame;
+use super::sidebar_rendering::card_row_frame_with_surface;
 use super::stack_group::{StackGroup, StackSource};
 use crate::controls::{FoldChevron, FoldState, NumberFlow, Pill, PillStyle, TextTooltip};
 use crate::count_as_f32::count_as_f32;
@@ -530,12 +530,13 @@ fn render_layer_row_body(
         theme::panel()
     };
 
-    card_row_frame(row.id, is_selected)
-        .when(is_native_core && !is_selected, |frame| {
-            frame
-                .bg(theme::stack_native_bg())
-                .hover(|style| style.bg(theme::stack_native_hover()))
-        })
+    let (rest_bg, hover_bg) = if is_native_core {
+        (Some(theme::stack_native_bg()), theme::stack_native_hover())
+    } else {
+        (None, theme::hover())
+    };
+
+    card_row_frame_with_surface(row.id, is_selected, rest_bg, hover_bg)
         .when_some(parent_hint, |frame, hint| {
             frame.tooltip(TextTooltip::builder(hint))
         })

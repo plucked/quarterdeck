@@ -1,6 +1,6 @@
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use qd_cache::PullRequestListKey;
-use qd_github::{PullRequest, PullRequestBranches, PullRequestRevision};
+use qd_github::{PullRequest, PullRequestBranches, PullRequestRevision, StackMembership};
 
 use super::cached_review::{cached_services, pull_request};
 use crate::app_commands::install_app_commands;
@@ -69,6 +69,37 @@ fn forked_queue_aligns_siblings_and_selects_the_other_tip(cx: &mut TestAppContex
     assert!(root.left() < child.left() && child.left() < grandchild.left());
     visual.simulate_click(sibling.center(), Modifiers::none());
     assert!(visual.debug_bounds("pull-request-title-4-line").is_some());
+}
+
+/// A mixed tree (native GitHub stack layers + branch-matched PR on top) renders
+/// both unselected native rows and the inline split divider without panicking.
+#[gpui::test]
+fn mixed_github_and_branch_stack_draws_core_and_divider(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let mut first = request(1, "a", "main");
+    first.stack = Some(StackMembership {
+        number: 14,
+        position: 1,
+        size: 2,
+        base_ref: "main".into(),
+    });
+    let mut second = request(2, "b", "a");
+    second.stack = Some(StackMembership {
+        number: 14,
+        position: 2,
+        size: 2,
+        base_ref: "main".into(),
+    });
+    let on_top = request(3, "c", "b");
+
+    let mut visual = queue_window(cx, directory.path(), &[first, second, on_top]);
+    let layer_1 = visual.debug_bounds("queue-layer-title-1").unwrap();
+    let layer_2 = visual.debug_bounds("queue-layer-title-2").unwrap();
+    let divider = visual.debug_bounds("queue-mixed-stack-divider").unwrap();
+    let layer_3 = visual.debug_bounds("queue-layer-title-3").unwrap();
+    assert!(layer_1.top() < layer_2.top());
+    assert!(layer_2.bottom() <= divider.top());
+    assert!(divider.bottom() <= layer_3.top());
 }
 
 /// An offline queue with the fixture's real SQLite round trip and normal launch selection.

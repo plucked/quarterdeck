@@ -602,6 +602,17 @@ pub(super) fn card_row_frame(
     id: impl Into<gpui::ElementId>,
     is_selected: bool,
 ) -> gpui::Stateful<gpui::Div> {
+    card_row_frame_with_surface(id, is_selected, None, theme::hover())
+}
+
+/// Shared selectable row chrome inside a grouped card with a custom unselected
+/// surface and hover color (calling `.hover(...)` at most once per `Div`).
+pub(super) fn card_row_frame_with_surface(
+    id: impl Into<gpui::ElementId>,
+    is_selected: bool,
+    rest_bg: Option<gpui::Rgba>,
+    hover_bg: gpui::Rgba,
+) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .relative()
@@ -619,7 +630,8 @@ pub(super) fn card_row_frame(
             )
         })
         .when(!is_selected, |row| {
-            row.hover(|style| style.bg(theme::hover()))
+            row.when_some(rest_bg, gpui::Styled::bg)
+                .hover(move |style| style.bg(hover_bg))
         })
 }
 
