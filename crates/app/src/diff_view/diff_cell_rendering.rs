@@ -175,7 +175,7 @@ pub fn render_row(kind: Option<DiffLineKind>) -> Div {
 }
 
 /// The `@@ … @@` row that starts a hunk, inside the file's card.
-pub fn render_hunk_header(header: &str, indent: f32) -> Div {
+pub fn render_hunk_header(header: &str, indent: f32, is_current: bool) -> Div {
     frame_file_row(
         render_row(None)
             .bg(theme::hunk_background())
@@ -184,5 +184,6 @@ pub fn render_hunk_header(header: &str, indent: f32) -> Div {
             .whitespace_nowrap()
             .overflow_hidden()
             .child(NumberFlow::label(header.to_owned())),
+        is_current,
     )
 }

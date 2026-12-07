@@ -77,6 +77,9 @@ pub struct PullRequestDetail {
     /// The file the reader last chose using the tree, keyboard, diff header or code.
     /// While its header is visible this disambiguates short files sharing the viewport.
     pub(super) selected_diff_file: Option<usize>,
+    /// Snapshot of `current_file()` taken outside `ListState`'s item layout borrow,
+    /// read by `render_row` to outline the active file card without re-borrowing the list.
+    pub(super) rendered_current_file: Option<usize>,
     /// How far each file's lines are scrolled sideways when lines do not wrap.
     pub(super) horizontal_offsets: HashMap<usize, f32>,
     /// A scroll position to apply once the files are loaded (a restore after
@@ -186,11 +189,16 @@ impl PullRequestDetail {
         // scrollbar works from `row_tops` instead.
         let list = ListState::new(0, ListAlignment::Top, px(LIST_OVERDRAW));
         let detail = cx.entity().downgrade();
-        list.set_scroll_handler(move |_, _, cx| {
+        list.set_scroll_handler(move |event, _, cx| {
             detail
                 .update(cx, |detail, cx| {
                     // Scrolling by hand: the file at the top is current again.
-                    detail.selected_diff_file = None;
+                    let had_selection = detail.selected_diff_file.take().is_some();
+                    let top_file = detail.rows().file_at_or_after_row(event.visible_range.start);
+                    if had_selection || detail.rendered_current_file != top_file {
+                        detail.rendered_current_file = top_file;
+                        cx.notify();
+                    }
                     cx.emit(DetailEvent::Scrolled);
                 })
                 .ok();
@@ -215,6 +223,7 @@ impl PullRequestDetail {
             rows: DetailRowList::default(),
             list,
             selected_diff_file: None,
+            rendered_current_file: None,
             horizontal_offsets: HashMap::new(),
             pending_scroll: None,
             files_task: None,

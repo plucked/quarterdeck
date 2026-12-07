@@ -34,6 +34,7 @@ impl Render for PullRequestDetail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // This frame's code texts register again as they paint.
         self.code_segments().clear();
+        self.rendered_current_file = self.current_file();
 
         // The sticky header over the diff, in one column; the side panel
         // beside that column at full height when shown. `min_w_0` and
@@ -200,9 +201,12 @@ impl PullRequestDetail {
                 .child(self.render_summary_bar(cx))
                 .into_any_element(),
             DetailRow::FileHeader { file } => self.render_file_header_row(file, cx),
-            DetailRow::FileNote { file, note } => {
-                render_file_note(file, note, Self::toggle_collapsed_handler(file, cx))
-            }
+            DetailRow::FileNote { file, note } => render_file_note(
+                file,
+                note,
+                self.is_current_diff_file(file),
+                Self::toggle_collapsed_handler(file, cx),
+            ),
             DetailRow::HunkHeader { file, hunk } => {
                 self.render_hunk_header_row(index, file, hunk, cx)
             }
@@ -238,14 +242,25 @@ impl PullRequestDetail {
                     .into_any_element()
                 })
             }
-            DetailRow::FileEnd { .. } => render_file_end().into_any_element(),
-            DetailRow::CommentCard { card, place, .. } => {
-                self.render_comment_card_row(card, place, cx)
+            DetailRow::FileEnd { file } => {
+                render_file_end(self.is_current_diff_file(file)).into_any_element()
             }
-            DetailRow::Composer { .. } => self.render_composer_row(cx),
+            DetailRow::CommentCard { file, card, place } => {
+                self.render_comment_card_row(file, card, place, cx)
+            }
+            DetailRow::Composer { file } => self.render_composer_row(file, cx),
         };
+        let body_file = (!self.guided_diff_active() && !matches!(row, DetailRow::FileHeader { .. }))
+            .then(|| self.rows().file_at_row(index))
+            .flatten();
         div()
             .id(row_id)
+            .when_some(body_file, |el, file| {
+                el.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |detail, _, _, cx| detail.focus_diff_file(file, cx)),
+                )
+            })
             .when(!self.guided_diff_active(), Styled::px_4)
             .when(
                 index == 0 && !self.guided_diff_active() && !matches!(row, DetailRow::SummaryBar),
@@ -334,6 +349,7 @@ impl PullRequestDetail {
             file,
             &loaded.file,
             self.file_review().state_of(loaded),
+            self.is_current_diff_file(file),
             Self::toggle_collapsed_handler(file, cx),
             on_toggle_viewed,
             on_show_in_tree,
@@ -355,16 +371,18 @@ impl PullRequestDetail {
         };
         let header = &loaded.diff.hunks()[hunk].header;
         let place = GapPlace::AboveHunk(hunk);
+        let is_current = self.is_current_diff_file(file);
         if let Some(gap) = loaded.gap_at(place) {
             let on_click = Self::gap_click_handler(file, place, cx);
             let load = self.context_loads().load_of(file);
-            return render_gap_bar(row, gap, Some(header), load, &on_click).into_any_element();
+            return render_gap_bar(row, gap, Some(header), load, is_current, &on_click)
+                .into_any_element();
         }
         let indent = match self.diff_settings().layout {
             DiffLayout::Unified => 2. * loaded.gutter_width,
             DiffLayout::Split => loaded.gutter_width + COMMENT_BUTTON_WIDTH,
         };
-        render_hunk_header(header, indent).into_any_element()
+        render_hunk_header(header, indent, is_current).into_any_element()
     }
 
     /// The bar over the hidden lines below file `file`'s last hunk.
@@ -378,7 +396,15 @@ impl PullRequestDetail {
         };
         let on_click = Self::gap_click_handler(file, GapPlace::End, cx);
         let load = self.context_loads().load_of(file);
-        render_gap_bar(row, gap, None, load, &on_click).into_any_element()
+        render_gap_bar(
+            row,
+            gap,
+            None,
+            load,
+            self.is_current_diff_file(file),
+            &on_click,
+        )
+        .into_any_element()
     }
 
     /// Reveals the clicked part of the gap at `place` in file `file`.
@@ -404,6 +430,7 @@ impl PullRequestDetail {
             gutter_width: loaded.gutter_width,
             wrapping,
             horizontal_offset: self.horizontal_offset(file),
+            is_current: self.is_current_diff_file(file),
         };
         let row = render(loaded, style);
         match wrapping {

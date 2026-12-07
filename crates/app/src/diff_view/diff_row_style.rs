@@ -8,4 +8,5 @@ pub struct DiffRowStyle {
     pub gutter_width: f32,
     pub wrapping: LineWrapping,
     pub horizontal_offset: f32,
+    pub is_current: bool,
 }

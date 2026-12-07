@@ -33,6 +33,7 @@ pub fn render_split_row(
             .child(half(row.old, DiffSide::Old))
             .child(render_divider())
             .child(half(row.new, DiffSide::New)),
+        style.is_current,
     )
 }
 

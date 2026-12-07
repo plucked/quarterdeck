@@ -28,5 +28,6 @@ pub fn render_unified_line(
             ))
             .child(render_marker(line.kind))
             .child(render_code(line, syntax, style, cells, DiffSide::Unified)),
+        style.is_current,
     )
 }

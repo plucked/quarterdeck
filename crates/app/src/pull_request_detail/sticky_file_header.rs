@@ -31,6 +31,7 @@ impl PullRequestDetail {
                                 if top.item_ix == range.start && top.offset_in_item <= px(0.) {
                                     return None;
                                 }
+                                detail.rendered_current_file = detail.current_file();
                                 Some((
                                     detail.render_file_header_row(file, cx),
                                     range.end,

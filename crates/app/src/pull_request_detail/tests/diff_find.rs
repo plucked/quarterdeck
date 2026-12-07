@@ -730,3 +730,32 @@ fn find_shortcut_focuses_and_dismisses_the_search_field(cx: &mut gpui::TestAppCo
     visual.simulate_keystrokes("escape");
     assert!(!find_focused(&mut visual));
 }
+
+#[gpui::test]
+fn active_file_outline_tracks_current_diff_target(cx: &mut gpui::TestAppContext) {
+    let (detail, visual) = open_review(gadget_files(), &[], cx);
+    visual.run_until_parked();
+
+    assert!(visual.debug_bounds("active-file-header-0").is_some());
+    assert!(visual.debug_bounds("active-file-header-1").is_none());
+
+    detail.update(visual, PullRequestDetail::reveal_next_file);
+    visual.run_until_parked();
+
+    assert!(visual.debug_bounds("active-file-header-0").is_none());
+    assert!(visual.debug_bounds("active-file-header-1").is_some());
+
+    detail.update(visual, PullRequestDetail::reveal_previous_file);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("active-file-header-0").is_some());
+
+    // Marking the active file viewed advances the outline to the next unviewed file.
+    detail.update(visual, |detail, cx| {
+        detail.viewed_scope = Some(qd_cache::ReviewScope::PullRequest(1));
+        detail.mark_current_viewed_and_advance(cx);
+    });
+    visual.run_until_parked();
+
+    assert!(visual.debug_bounds("active-file-header-0").is_none());
+    assert!(visual.debug_bounds("active-file-header-1").is_some());
+}

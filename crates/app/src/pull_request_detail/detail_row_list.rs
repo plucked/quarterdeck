@@ -216,6 +216,15 @@ impl DetailRowList {
         self.file_ranges[file].contains(&row).then_some(file)
     }
 
+    /// The file whose rows include `row`, or the first shown file below it
+    /// when `row` is above the files (such as the summary bar at row 0).
+    pub fn file_at_or_after_row(&self, row: usize) -> Option<usize> {
+        let position = self
+            .file_order
+            .partition_point(|file| self.file_ranges[*file].end <= row);
+        self.file_order.get(position).copied()
+    }
+
     /// Replaces the rows of file `file` with `rows`, moving the later files'
     /// ranges. Returns the replaced range, for splicing the list the same way.
     pub fn replace_file(&mut self, file: usize, rows: Vec<DetailRow>) -> Option<Range<usize>> {

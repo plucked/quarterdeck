@@ -35,6 +35,7 @@ pub fn render_gap_bar(
     gap: &ContextGap,
     header: Option<&str>,
     load: Option<&FileTextLoad>,
+    is_current: bool,
     on_click: &GapClickHandler,
 ) -> Div {
     let bar = render_row(None)
@@ -64,7 +65,10 @@ pub fn render_gap_bar(
                     "Can't show the lines: {message}"
                 )))
         }));
-    frame_file_row(bar.children(header.map(|header| div().pl_2().child(header.to_owned()))))
+    frame_file_row(
+        bar.children(header.map(|header| div().pl_2().child(header.to_owned()))),
+        is_current,
+    )
 }
 
 /// One clickable label of a gap bar.

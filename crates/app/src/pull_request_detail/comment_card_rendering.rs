@@ -72,6 +72,7 @@ impl PullRequestDetail {
     /// conversation with its draft replies, or one of the user's notes.
     pub(super) fn render_comment_card_row(
         &self,
+        file: usize,
         card: usize,
         place: CardPlace,
         cx: &mut Context<Self>,
@@ -96,7 +97,11 @@ impl PullRequestDetail {
                     .into_any_element()
             }),
         };
-        frame_file_row(div().px_4().py_1p5().children(content)).into_any_element()
+        frame_file_row(
+            div().px_4().py_1p5().children(content),
+            self.is_current_diff_file(file),
+        )
+        .into_any_element()
     }
 
     /// Show in file on card `card` at `place`: offered under the file header
@@ -130,7 +135,7 @@ impl PullRequestDetail {
     }
 
     /// The editor of a new comment under its line, inside its file's frame.
-    pub(super) fn render_composer_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_composer_row(&self, file: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(editor) = &self.review().editor else {
             return div().into_any_element();
         };
@@ -202,7 +207,7 @@ impl PullRequestDetail {
             .child(self.render_editor_text(editor))
             .children(notice)
             .child(self.render_editor_buttons("composer", save_label, cx));
-        frame_file_row(composer).into_any_element()
+        frame_file_row(composer, self.is_current_diff_file(file)).into_any_element()
     }
 
     /// Offers the anchored head-side code as an editable replacement in a GitHub draft.

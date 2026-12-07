@@ -21,7 +21,7 @@ impl PullRequestDetail {
             .filter(|file| self.is_file_header_in_view(*file));
         selected.or_else(|| {
             self.rows()
-                .file_at_row(self.list().logical_scroll_top().item_ix)
+                .file_at_or_after_row(self.list().logical_scroll_top().item_ix)
         })
     }
 
@@ -29,6 +29,23 @@ impl PullRequestDetail {
     /// An open Find stays open: it searches every shown file.
     pub(super) fn select_diff_file(&mut self, file: usize) {
         self.selected_diff_file = Some(file);
+    }
+
+    /// Whether `file` is the diff card currently targeted by `v`, `[` and `]`.
+    pub(super) fn is_current_diff_file(&self, file: usize) -> bool {
+        !self.guided_diff_active() && self.rendered_current_file == Some(file)
+    }
+
+    /// Selects `file` on click inside its card and repaints if the active file changed.
+    pub(super) fn focus_diff_file(&mut self, file: usize, cx: &mut Context<Self>) {
+        if self.selected_diff_file == Some(file) {
+            return;
+        }
+        let previous = self.current_file();
+        self.select_diff_file(file);
+        if previous != Some(file) {
+            cx.notify();
+        }
     }
 
     /// Whether file `file`'s header row lay wholly inside the diff's

@@ -93,6 +93,10 @@ color_tokens! {
     stack_native_bg,
     /// Native GitHub stack row hover fill inside a mixed stack (`mix(hover, accent, 0.08)`).
     stack_native_hover,
+    /// Active diff file card outline (`mix(border, accent, 0.62)`).
+    active_file_border,
+    /// Active diff file header background tint (`mix(surface, accent, 0.07)`).
+    active_file_header_bg,
     /// Soft interior row divider inside grouped cards (`border` at 50% opacity).
     card_divider,
     /// Grouped card header strip background (`mix(panel, sidebar, 0.16)`).

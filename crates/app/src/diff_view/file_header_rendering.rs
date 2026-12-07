@@ -4,6 +4,7 @@ use gpui::{App, ClickEvent, Div, Stateful, Window, div, prelude::*};
 use qd_github::PullRequestFile;
 
 use super::FileDiffState;
+use super::file_card_rendering::file_card_border;
 use super::file_header_path::FileHeaderPath;
 use super::file_status_badge::render_file_status_badge;
 use super::tree_locate_button::TreeLocateButton;
@@ -34,20 +35,28 @@ pub fn render_file_header(
     index: usize,
     file: &PullRequestFile,
     state: FileDiffState,
+    is_current: bool,
     on_toggle_collapsed: FileClickHandler,
     on_toggle_viewed: FileClickHandler,
     on_show_in_tree: FileClickHandler,
 ) -> Stateful<Div> {
     div()
         .id(("file-header", index))
+        .when(is_current, |header| {
+            header.debug_selector(move || format!("active-file-header-{index}"))
+        })
         .flex()
         .items_center()
         .px_3()
         .py_1p5()
-        .bg(theme::surface())
+        .bg(if is_current {
+            theme::active_file_header_bg()
+        } else {
+            theme::surface()
+        })
         .border_1()
         .rounded_t_md()
-        .border_color(theme::border())
+        .border_color(file_card_border(is_current))
         .text_sm()
         .cursor_pointer()
         .on_click(move |event, window, cx| on_toggle_collapsed(event, window, cx))
@@ -172,6 +181,7 @@ mod tests {
                     0,
                     &self.0,
                     self.1,
+                    false,
                     ignore_click.clone(),
                     ignore_click.clone(),
                     ignore_click,
