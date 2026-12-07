@@ -4,6 +4,7 @@ use gpui::{
 };
 
 use super::pull_request_detail::PullRequestDetail;
+use crate::theme;
 
 impl PullRequestDetail {
     /// Reuses the top file's header after it starts scrolling out of view.
@@ -41,7 +42,9 @@ impl PullRequestDetail {
                             .ok()??;
 
                         let mut header = div()
-                            .when(!is_group, gpui::Styled::px_4)
+                            // Mask the scrolling card rows behind the rounded top corners so
+                            // their vertical borders never poke past the sticky header curve.
+                            .when(!is_group, |wrapper| wrapper.px_4().bg(theme::background()))
                             // Controls must not select or click code underneath;
                             // wheel gestures still reach the virtualized list.
                             .block_mouse_except_scroll()
