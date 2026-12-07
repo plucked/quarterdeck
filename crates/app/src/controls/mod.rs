@@ -53,4 +53,5 @@ pub use section_label::SectionLabel;
 pub use segmented_control::SegmentedControl;
 pub use start_cropped_text::StartCroppedText;
 pub use text_tooltip::TextTooltip;
+pub use value_motion::reduce_motion;
 pub use view_option::view_option;

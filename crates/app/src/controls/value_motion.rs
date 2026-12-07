@@ -11,11 +11,11 @@ pub(super) fn eased_progress(start: Instant, now: Instant) -> f32 {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn reduce_motion() -> bool {
+pub fn reduce_motion() -> bool {
     objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn reduce_motion() -> bool {
+pub fn reduce_motion() -> bool {
     false
 }

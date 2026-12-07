@@ -269,10 +269,7 @@ impl ReviewQueue {
             return Some(render_error_status(format!("Others: {error}").into()));
         }
         match self.refresh_status() {
-            RefreshStatus::Idle => None,
-            RefreshStatus::Refreshing => {
-                Some(PulsingStatus::new("refreshing", "Refreshing from GitHub…").into_any_element())
-            }
+            RefreshStatus::Idle | RefreshStatus::Refreshing => None,
             RefreshStatus::Failed(message) => Some(render_error_status(message.clone())),
         }
     }
