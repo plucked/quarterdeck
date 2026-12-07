@@ -67,6 +67,10 @@ const ICONS: &[(&str, &[u8])] = &[
         "icons/sync.svg",
         include_bytes!("../../assets/icons/sync.svg"),
     ),
+    (
+        "icons/warning.svg",
+        include_bytes!("../../assets/icons/warning.svg"),
+    ),
 ];
 
 /// Serves the icons compiled into the binary (`assets/icons`, the file

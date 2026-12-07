@@ -27,6 +27,7 @@ use super::queue_search::{QueueSearch, SearchedLists};
 use super::queue_selection::PendingRestore;
 use super::queue_stacks::read_cached_stacks;
 use super::queue_trees::QueueTrees;
+use super::refresh_progress::RefreshProgress;
 use super::refresh_schedule::RefreshSchedule;
 use super::refresh_status::RefreshStatus;
 use super::refreshed_version::RefreshedVersion;
@@ -185,6 +186,8 @@ pub struct ReviewQueue {
     /// re-checks the shown commits only when nothing asked for them yet.
     pub(super) refreshed_version: RefreshedVersion,
     pub(super) refresh_status: RefreshStatus,
+    /// Step progress of the refresh currently in flight, when refreshing.
+    pub(super) refresh_progress: Option<RefreshProgress>,
     pub(super) refresh_schedule: RefreshSchedule,
     /// The sidebar list: rows differ in height (a stack layer is one line).
     queue_list: ListState,
@@ -210,6 +213,8 @@ pub struct ReviewQueue {
     pub(super) is_refresh_requested: bool,
     /// The timer waiting for the next timed refresh; any refresh replaces it.
     pub(super) auto_refresh_task: Option<Task<()>>,
+    /// 1-second UI tick while refreshing so rate-limit counts and reset countdowns update live.
+    pub(super) refresh_tick_task: Option<Task<()>>,
     /// A stack layer in no list, being fetched to be shown.
     pub(super) opening_layer: Option<OpeningLayer>,
     /// Why the last stack layer could not be opened.
@@ -309,6 +314,7 @@ impl ReviewQueue {
             selection_origin: SelectionOrigin::Listed,
             refreshed_version: RefreshedVersion::Unchanged,
             refresh_status,
+            refresh_progress: None,
             refresh_schedule: RefreshSchedule::default(),
             queue_list: ListState::new(0, ListAlignment::Top, px(QUEUE_LIST_OVERDRAW)),
             detail,
@@ -317,6 +323,7 @@ impl ReviewQueue {
             refresh_task: None,
             is_refresh_requested: false,
             auto_refresh_task: None,
+            refresh_tick_task: None,
             opening_layer: None,
             layer_error: None,
             sidebar_width: saved.sidebar_width,
@@ -607,6 +614,33 @@ impl ReviewQueue {
 
     pub(super) fn refresh_status(&self) -> &RefreshStatus {
         &self.refresh_status
+    }
+
+    /// Progress of the in-flight refresh (`None` when idle).
+    pub(super) fn refresh_progress(&self) -> Option<&RefreshProgress> {
+        self.refresh_progress.as_ref()
+    }
+
+    /// Current sync/refresh problem to surface as a warning on the top bar
+    /// Refresh button (`None` while a refresh is actively running or healthy).
+    pub(super) fn sync_problem(&self) -> Option<String> {
+        match &self.refresh_status {
+            RefreshStatus::Refreshing => None,
+            RefreshStatus::Failed(message) => Some(message.to_string()),
+            RefreshStatus::Idle => self
+                .others_tab
+                .error()
+                .map(|error| format!("Others: {error}")),
+        }
+    }
+
+    /// Snapshot of GitHub API usage and rate-limit budgets for this session.
+    pub(super) fn github_api_usage(&self) -> Option<qd_github::ApiUsageSnapshot> {
+        self.services
+            .github
+            .as_ref()
+            .ok()
+            .map(|client| client.usage().snapshot())
     }
 
     /// The number of the stack layer being opened, while it is fetched.

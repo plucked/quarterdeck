@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use qd_github::GitHubClient;
@@ -16,6 +16,7 @@ use super::pinned_reread::PinnedReread;
 use super::queue_lists::QueueLists;
 use super::refresh_follow_up::RefreshFollowUp;
 use super::refresh_outcome::RefreshOutcome;
+use super::refresh_progress::RefreshProgress;
 use super::refresh_status::RefreshStatus;
 use super::refresh_throttle::RefreshThrottle;
 use super::refreshed_version::RefreshedVersion;
@@ -51,8 +52,13 @@ impl ReviewQueue {
         let mut input = self.refresh_input();
 
         // Nothing has asked GitHub for the shown commits in this refresh yet.
+        let initial_steps = 3 + u32::try_from(input.watched.len()).unwrap_or(u32::MAX);
+        let progress = RefreshProgress::start(initial_steps);
         self.refreshed_version = RefreshedVersion::Unchanged;
+        self.others_tab_mut().set_error(None);
         self.refresh_status = RefreshStatus::Refreshing;
+        self.refresh_progress = Some(progress.clone());
+        self.start_refresh_tick(progress.clone(), cx);
         cx.notify();
         // A merge or close done here is cached before the lists that may still list it open.
         let finished_write = self.finished_write_task.take();
@@ -65,11 +71,14 @@ impl ReviewQueue {
             // (every call blocks), so they show without waiting for others'.
             let own_client = client.clone();
             let own_cache = cache.clone();
+            let own_progress = progress.clone();
 
             let known_details = std::mem::take(&mut input.known_details);
             let own = cx
                 .background_executor()
-                .spawn(async move { fetch_own_lists(&own_client, &own_cache, known_details) })
+                .spawn(async move {
+                    fetch_own_lists(&own_client, &own_cache, known_details, &own_progress)
+                })
                 .await;
             let own = match own {
                 Ok(own) => own,
@@ -91,9 +100,12 @@ impl ReviewQueue {
             }
 
             // Then others' pull requests, cached; then drop what has not been used within the TTL.
+            let others_progress = progress.clone();
             let others = cx
                 .background_executor()
-                .spawn(async move { fetch_and_cache_others(&client, &cache, &input, ttl) })
+                .spawn(async move {
+                    fetch_and_cache_others(&client, &cache, &input, ttl, &others_progress)
+                })
                 .await;
 
             // Show the result and arm the next refresh; a closed view simply drops it.
@@ -191,6 +203,8 @@ impl ReviewQueue {
         cx: &mut Context<Self>,
     ) {
         // The outcome.
+        self.refresh_tick_task = None;
+        self.refresh_progress = None;
         let outcome = if let Some(error) = failure {
             self.refresh_status = RefreshStatus::Failed(format!("{error:#}").into());
             RefreshOutcome::Failed
@@ -258,6 +272,33 @@ impl ReviewQueue {
             self.schedule_next_refresh(cx);
         }
         cx.notify();
+    }
+
+    /// Polls `progress` lightly while refreshing and redraws only when the
+    /// `(completed, total)` step counts advance; stops as soon as refresh ends.
+    fn start_refresh_tick(&mut self, progress: RefreshProgress, cx: &mut Context<Self>) {
+        self.refresh_tick_task = Some(cx.spawn(async move |queue, cx| {
+            let mut last_seen = progress.snapshot();
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(150))
+                    .await;
+                let current = progress.snapshot();
+                let keep_running = queue
+                    .update(cx, |queue, cx| {
+                        let active = matches!(queue.refresh_status, RefreshStatus::Refreshing);
+                        if active && current != last_seen {
+                            last_seen = current;
+                            cx.notify();
+                        }
+                        active
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        }));
     }
 
     /// Holds the refreshes on their own back until `until` (GitHub asked to

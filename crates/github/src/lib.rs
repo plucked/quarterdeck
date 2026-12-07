@@ -190,6 +190,7 @@ pub use merge_conflict::{ConflictLocation, MergeConflict};
 pub use merge_method::MergeMethod;
 pub use merge_options::{MergeOptions, MergePermissions, MergeQueueState, MergeReadiness};
 pub use merge_outcome::MergeOutcome;
+pub use other_pull_requests::SyncProgress;
 pub use other_pull_requests_update::OtherPullRequestsUpdate;
 pub use pull_request::PullRequest;
 pub use pull_request_branches::PullRequestBranches;

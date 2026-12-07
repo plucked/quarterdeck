@@ -7,7 +7,6 @@ use super::others_filter_rendering::{render_filter_button, render_others_empty_s
 use super::pin_button::{PinMark, render_pin_button};
 use super::pull_request_row_rendering::{RowMarks, RowSource, render_pull_request_row};
 use super::queue_row::QueueRow;
-use super::refresh_status::RefreshStatus;
 use super::repo_group::RepoGroup;
 use super::row_progress_rendering::{RowProgress, render_viewed_progress_backdrop};
 use super::stack_group::StackSource;
@@ -262,17 +261,7 @@ impl ReviewQueue {
         if let Some(error) = self.layer_error() {
             return Some(render_error_status(error.clone()));
         }
-        // Others' pull requests can fail alone (a watched repository gone or renamed).
-        if self.tab() == QueueTab::Others
-            && matches!(self.refresh_status(), RefreshStatus::Idle)
-            && let Some(error) = self.others_tab().error()
-        {
-            return Some(render_error_status(format!("Others: {error}").into()));
-        }
-        match self.refresh_status() {
-            RefreshStatus::Idle | RefreshStatus::Refreshing => None,
-            RefreshStatus::Failed(message) => Some(render_error_status(message.clone())),
-        }
+        None
     }
 
     /// Row `index` of the list; an empty element when it is gone.

@@ -55,6 +55,8 @@ color_tokens! {
     code_background,
     /// Something that worked or is ready: an open pull request, a done review.
     success,
+    /// Non-blocking cautions, rate-limit slowdowns and low API budgets (amber).
+    warning,
     /// Destructive actions, blockers and errors: delete, close, unmet
     /// requirements, a failure message.
     danger,
@@ -83,6 +85,12 @@ color_tokens! {
     pill_active_bg,
     /// Active tab pill border (`mix(border_strong, accent, 0.32)`).
     pill_active_border,
+    /// Left-to-right progress fill inside the top bar Refresh pill while syncing (`accent` at 16% opacity).
+    refresh_progress_bg,
+    /// Warning pill background (`mix(surface, warning, 0.12)`).
+    warning_pill_bg,
+    /// Warning pill border (`mix(border_strong, warning, 0.38)`).
+    warning_pill_border,
     /// Stack card outer border (`mix(border, accent, 0.28)`).
     stack_border,
     /// Stack card header background (`mix(panel, accent, 0.09)`).

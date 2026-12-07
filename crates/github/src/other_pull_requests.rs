@@ -12,6 +12,15 @@ const MAX_ISSUE_PAGES: usize = 20;
 /// looks up (one point of the GraphQL budget each).
 const BRANCH_LOOKUPS_PER_REQUEST: usize = 100;
 
+/// Incremental progress events emitted while syncing pull requests from GitHub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncProgress {
+    /// Additional work units were discovered (e.g. newly paged issues or lookup batches).
+    Discovered(u32),
+    /// Work units finished.
+    Completed(u32),
+}
+
 /// The items one sync read (issues and pull requests of
 /// `GET /repos/{o}/{r}/issues`, with the issue's id like the search
 /// results), newest first, each once.
@@ -69,13 +78,32 @@ impl GitHubClient {
         synced_until: Option<&str>,
         viewer_login: &str,
     ) -> Result<OtherPullRequestsUpdate, GitHubError> {
+        self.other_pull_requests_with_progress(
+            repo,
+            known,
+            synced_until,
+            viewer_login,
+            &mut |_| {},
+        )
+    }
+
+    /// Like [`Self::other_pull_requests`], reporting discovered and completed
+    /// HTTP/GraphQL steps to `on_progress` as pages and lookup batches run.
+    pub fn other_pull_requests_with_progress(
+        &self,
+        repo: &RepoRef,
+        known: &[PullRequest],
+        synced_until: Option<&str>,
+        viewer_login: &str,
+        on_progress: &mut dyn FnMut(SyncProgress),
+    ) -> Result<OtherPullRequestsUpdate, GitHubError> {
         // Fetch every change since the last sync; when that did not reach back
         // to its start, every open one instead.
         let mut mode = SyncMode::decide(synced_until);
-        let mut fetched = self.repository_issues(repo, &mode)?;
+        let mut fetched = self.repository_issues(repo, &mode, on_progress)?;
         if !fetched.is_complete && mode != SyncMode::Full {
             mode = SyncMode::Full;
-            fetched = self.repository_issues(repo, &mode)?;
+            fetched = self.repository_issues(repo, &mode, on_progress)?;
         }
 
         // The next sync starts at the newest item read, issue or closed one too.
@@ -110,7 +138,7 @@ impl GitHubClient {
         pull_requests.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
 
         // The branches and reviews of the ones read anew, which the issues API lacks.
-        self.fill_missing_branches(repo, &mut pull_requests)?;
+        self.fill_missing_branches_with_progress(repo, &mut pull_requests, on_progress)?;
         let known_by_id: std::collections::HashMap<_, _> =
             known.iter().map(|pr| (pr.id, pr)).collect();
         for pr in &mut pull_requests {
@@ -143,6 +171,17 @@ impl GitHubClient {
         repo: &RepoRef,
         pull_requests: &mut [PullRequest],
     ) -> Result<(), GitHubError> {
+        self.fill_missing_branches_with_progress(repo, pull_requests, &mut |_| {})
+    }
+
+    /// Like [`Self::fill_missing_branches`], reporting each 100-PR GraphQL
+    /// batch to `on_progress`.
+    pub fn fill_missing_branches_with_progress(
+        &self,
+        repo: &RepoRef,
+        pull_requests: &mut [PullRequest],
+        on_progress: &mut dyn FnMut(SyncProgress),
+    ) -> Result<(), GitHubError> {
         let missing: Vec<u64> = pull_requests
             .iter()
             .filter(|pull_request| {
@@ -153,6 +192,11 @@ impl GitHubClient {
             })
             .map(|pull_request| pull_request.number)
             .collect();
+        let batch_count = u32::try_from(missing.len().div_ceil(BRANCH_LOOKUPS_PER_REQUEST))
+            .unwrap_or(u32::MAX);
+        if batch_count > 0 {
+            on_progress(SyncProgress::Discovered(batch_count));
+        }
         for numbers in missing.chunks(BRANCH_LOOKUPS_PER_REQUEST) {
             // Ask for this batch, then fill in what came back.
             let data: PullRequestLookupData = self.graphql(
@@ -167,6 +211,7 @@ impl GitHubClient {
                     pull_request.stack = looked_up.stack;
                 }
             }
+            on_progress(SyncProgress::Completed(1));
         }
         Ok(())
     }
@@ -177,6 +222,7 @@ impl GitHubClient {
         &self,
         repo: &RepoRef,
         mode: &SyncMode,
+        on_progress: &mut dyn FnMut(SyncProgress),
     ) -> Result<RepositoryIssues, GitHubError> {
         // The query: newest first, open ones or every change since a time.
         let mut parameters = vec![
@@ -193,6 +239,7 @@ impl GitHubClient {
         }
         let mut items = Vec::new();
         let mut seen_ids: HashSet<u64> = HashSet::new();
+        let mut pages_read = 0_u32;
         let is_complete = self.linked_pages(
             &format!("{}/issues", repo.api_url()),
             &parameters,
@@ -212,6 +259,11 @@ impl GitHubClient {
 
                 // An item updated while paging moves up, so the next page can repeat one: keep it once.
                 items.extend(page.into_iter().filter(|item| seen_ids.insert(item.id)));
+                pages_read += 1;
+                if pages_read > 1 {
+                    on_progress(SyncProgress::Discovered(1));
+                }
+                on_progress(SyncProgress::Completed(1));
                 Ok(())
             },
         )?;

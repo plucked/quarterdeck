@@ -8,9 +8,11 @@ use qd_cache::PanelVisibility;
 
 use super::ReviewQueue;
 use super::panel_toggle::{PanelEdge, PanelToggle};
+use super::refresh_budget_display::format_usage_tooltip;
 use super::refresh_status::RefreshStatus;
 use crate::app_update::AppUpdater;
 use crate::controls::{Button, TextTooltip, dot_pulse, reduce_motion};
+use crate::display_text::unix_now;
 use crate::pull_request_detail::PullRequestDetail;
 use crate::theme;
 
@@ -122,17 +124,51 @@ impl ReviewQueue {
     }
 
     /// `[CHG-007]` Animated GitHub refresh pill: `[GitHub] Refresh` at rest,
-    /// morphing to an accent-tinted `[Spinning Sync] Syncing…` pill while active.
+    /// morphing to an accent-tinted `[Spinning Sync] Syncing…` pill with a
+    /// live left-to-right progress fill while active, and showing a warning `!`
+    /// icon with error tooltip if a sync had a problem.
     fn render_refresh_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_refreshing = matches!(self.refresh_status(), RefreshStatus::Refreshing);
-        let tip = if is_refreshing {
-            "Refreshing from GitHub…"
+        let problem = self.sync_problem();
+        let has_problem = !is_refreshing && problem.is_some();
+        let progress_fraction = if is_refreshing {
+            self.refresh_progress().map(super::refresh_progress::RefreshProgress::fraction)
         } else {
-            "Refresh from GitHub (⌘R)"
+            None
+        };
+        let progress_counts = if is_refreshing {
+            self.refresh_progress().map(super::refresh_progress::RefreshProgress::snapshot)
+        } else {
+            None
+        };
+        let now = u64::try_from(unix_now().max(0)).unwrap_or_default();
+        let usage_tip = self
+            .github_api_usage()
+            .and_then(|snapshot| format_usage_tooltip(snapshot, now));
+        let tip = match (is_refreshing, problem.as_deref(), usage_tip.as_deref()) {
+            (true, _, Some(usage)) => {
+                let heading = progress_counts.map_or_else(
+                    || "Refreshing from GitHub…".to_owned(),
+                    |(done, total)| format!("Refreshing from GitHub… ({done}/{total})"),
+                );
+                format!("{heading}\n\n{usage}")
+            }
+            (true, _, None) => progress_counts.map_or_else(
+                || "Refreshing from GitHub…".to_owned(),
+                |(done, total)| format!("Refreshing from GitHub… ({done}/{total})"),
+            ),
+            (false, Some(problem), Some(usage)) => {
+                format!("{problem}\nClick or press ⌘R to retry\n\n{usage}")
+            }
+            (false, Some(problem), None) => format!("{problem}\nClick or press ⌘R to retry"),
+            (false, None, Some(usage)) => format!("Refresh from GitHub (⌘R)\n\n{usage}"),
+            (false, None, None) => "Refresh from GitHub (⌘R)".to_owned(),
         };
 
         div()
             .id("refresh")
+            .relative()
+            .overflow_hidden()
             .group("github-refresh")
             .h(px(22.))
             .px(px(8.))
@@ -152,7 +188,14 @@ impl ReviewQueue {
                     .border_color(theme::pill_active_border())
                     .text_color(theme::text())
             })
-            .when(!is_refreshing, |button| {
+            .when(has_problem, |button| {
+                button
+                    .bg(theme::warning_pill_bg())
+                    .border_color(theme::warning_pill_border())
+                    .text_color(theme::text())
+                    .hover(|style| style.bg(theme::hover()))
+            })
+            .when(!is_refreshing && !has_problem, |button| {
                 button
                     .border_color(gpui::transparent_black())
                     .text_color(theme::muted())
@@ -162,32 +205,58 @@ impl ReviewQueue {
                 cx.stop_propagation();
                 queue.refresh(cx);
             }))
-            .child(if is_refreshing {
-                let icon = svg()
-                    .path("icons/sync.svg")
-                    .flex_none()
-                    .size(px(12.))
-                    .text_color(theme::accent());
-                if reduce_motion() {
-                    icon.with_animation("github-refresh-pulse", dot_pulse(), Styled::opacity)
-                        .into_any_element()
-                } else {
-                    icon.with_animation(
-                        "github-refresh-spin",
-                        Animation::new(SYNC_SPIN_PERIOD).repeat(),
-                        |icon, delta| icon.with_transformation(Transformation::rotate(percentage(delta))),
-                    )
-                    .into_any_element()
-                }
-            } else {
-                svg()
-                    .path("icons/github.svg")
-                    .flex_none()
-                    .size(px(12.))
-                    .text_color(theme::muted())
-                    .group_hover("github-refresh", |style| style.text_color(theme::text()))
-                    .into_any_element()
-            })
+            .children(progress_fraction.map(|fraction| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(relative(fraction))
+                    .bg(theme::refresh_progress_bg())
+            }))
+            .child(render_refresh_icon(is_refreshing, has_problem))
             .child(if is_refreshing { "Syncing…" } else { "Refresh" })
+            .when(has_problem, |button| {
+                button.child(
+                    svg()
+                        .path("icons/warning.svg")
+                        .flex_none()
+                        .size(px(12.))
+                        .text_color(theme::warning()),
+                )
+            })
+    }
+}
+
+fn render_refresh_icon(is_refreshing: bool, has_problem: bool) -> gpui::AnyElement {
+    if is_refreshing {
+        let icon = svg()
+            .path("icons/sync.svg")
+            .flex_none()
+            .size(px(12.))
+            .text_color(theme::accent());
+        if reduce_motion() {
+            icon.with_animation("github-refresh-pulse", dot_pulse(), Styled::opacity)
+                .into_any_element()
+        } else {
+            icon.with_animation(
+                "github-refresh-spin",
+                Animation::new(SYNC_SPIN_PERIOD).repeat(),
+                |icon, delta| icon.with_transformation(Transformation::rotate(percentage(delta))),
+            )
+            .into_any_element()
+        }
+    } else {
+        svg()
+            .path("icons/github.svg")
+            .flex_none()
+            .size(px(12.))
+            .text_color(if has_problem {
+                theme::text()
+            } else {
+                theme::muted()
+            })
+            .group_hover("github-refresh", |style| style.text_color(theme::text()))
+            .into_any_element()
     }
 }

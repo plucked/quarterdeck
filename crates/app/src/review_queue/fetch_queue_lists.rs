@@ -8,6 +8,7 @@ use qd_github::{
 };
 
 use super::queue_lists::QueueLists;
+use super::refresh_progress::RefreshProgress;
 use super::refresh_throttle::RefreshThrottle;
 use crate::shared_cache::SharedCache;
 
@@ -110,11 +111,15 @@ pub fn fetch_own_lists(
     client: &GitHubClient,
     cache: &SharedCache,
     known_details: DetailsByNumber,
+    progress: &RefreshProgress,
 ) -> anyhow::Result<OwnLists> {
     // Overlapping searches need just one metadata lookup per pull request.
     let mut authored = client.authored()?;
+    progress.complete(1);
     let mut review_requested = client.review_requested()?;
+    progress.complete(1);
     let mut reviewed = client.reviewed_by_viewer()?;
+    progress.complete(1);
     let mut by_repo: HashMap<RepoRef, HashMap<u64, PullRequest>> = HashMap::new();
     for pr in authored.iter().chain(&review_requested).chain(&reviewed) {
         by_repo
@@ -126,7 +131,9 @@ pub fn fetch_own_lists(
     let mut details_error = None;
     for (repo, prs) in by_repo {
         let mut prs: Vec<_> = prs.into_values().collect();
-        if let Err(error) = client.fill_missing_branches(&repo, &mut prs) {
+        if let Err(error) = client.fill_missing_branches_with_progress(&repo, &mut prs, &mut |step| {
+            progress.record(step);
+        }) {
             details_error = Some(error.to_string());
         }
         for pr in prs.into_iter().filter(|pr| pr.branches.is_some()) {
@@ -212,6 +219,7 @@ pub fn fetch_and_cache_others(
     cache: &SharedCache,
     input: &RefreshInput,
     ttl: Duration,
+    progress: &RefreshProgress,
 ) -> anyhow::Result<FetchedOthers> {
     // Others' pull requests, with their stacks filled in.
     let fetched = fetch_others(
@@ -219,6 +227,7 @@ pub fn fetch_and_cache_others(
         &input.watched,
         &input.known_others,
         &input.others_synced_until,
+        progress,
     );
 
     // Cache them, then drop what has not been used within the TTL.
@@ -241,6 +250,7 @@ fn fetch_others(
     watched: &[RepoRef],
     known: &[PullRequest],
     synced_until: &HashMap<RepoRef, String>,
+    progress: &RefreshProgress,
 ) -> FetchedOthers {
     let known_of = |repo: &RepoRef| -> Vec<PullRequest> {
         known
@@ -276,9 +286,22 @@ fn fetch_others(
     for repo in watched {
         let known = known_of(repo);
         let last_synced = synced_until.get(repo);
+        let mut reported_step = false;
         let result = (!is_throttled).then(|| {
-            client.other_pull_requests(repo, &known, last_synced.map(String::as_str), &viewer_login)
+            client.other_pull_requests_with_progress(
+                repo,
+                &known,
+                last_synced.map(String::as_str),
+                &viewer_login,
+                &mut |step| {
+                    reported_step = true;
+                    progress.record(step);
+                },
+            )
         });
+        if !reported_step {
+            progress.complete(1);
+        }
         match result {
             Some(Ok(update)) => {
                 fetched.pull_requests.extend(update.pull_requests);
