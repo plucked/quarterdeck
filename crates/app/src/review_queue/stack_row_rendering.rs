@@ -9,14 +9,30 @@ use super::pull_request_row_rendering::{render_brief_mark, short_relative_age};
 use super::queue_trees::LayerRail;
 use super::review_verdict_badge::ReviewVerdictBadge;
 use super::sidebar_rendering::card_row_frame;
-use super::stack_group::StackGroup;
+use super::stack_group::{StackGroup, StackSource};
 use crate::controls::{FoldChevron, FoldState, NumberFlow, Pill, PillStyle, TextTooltip};
 use crate::count_as_f32::count_as_f32;
 use crate::theme;
 
 const ROW_HEIGHT: f32 = 34.;
+const MIXED_DIVIDER_HEIGHT: f32 = 20.;
 const LANE_WIDTH: f32 = 14.;
 const MAX_RAIL_INDENT: f32 = 68.;
+
+/// `[CHG-006]` Visual role of a layer row inside a `StackSource::Mixed` tree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MixedLayerHighlight {
+    /// Non-mixed tree, or a subsequent branch-matched row after the split divider.
+    None,
+    /// Native GitHub-stack layer: receives the subtle core accent wash.
+    NativeCore,
+    /// First normal branch-matched PR transitioning from a native GitHub-stack PR:
+    /// renders the `20px` `"STACKED ON TOP"` rail-bridged divider directly above it.
+    FirstStackedOnTop {
+        extra_count: usize,
+        native_stack: Option<u64>,
+    },
+}
 
 impl ReviewQueue {
     /// What the row of a stack layer in the shown list shows; context uses the
@@ -109,13 +125,21 @@ pub(super) fn render_stack_header(
     let count_badge = match tab {
         QueueTab::ReviewRequested => format!("{}/{} to review", group.listed, group.size),
         QueueTab::Authored | QueueTab::Others | QueueTab::Pinned => {
-            format!("{} layers", group.size)
+            if group.source == StackSource::Mixed && group.native_count > 0 && group.extra_count > 0
+            {
+                format!("{} in GH · +{}", group.native_count, group.extra_count)
+            } else {
+                format!("{} layers", group.size)
+            }
         }
     };
-    let title = if group.source == super::stack_group::StackSource::GitHub {
-        format!("Stack #{}", group.key.number)
-    } else {
-        format!("Stack from #{}", group.root)
+    let title = match group.source {
+        StackSource::GitHub => format!("Stack #{}", group.key.number),
+        StackSource::Mixed => group.native_stack.map_or_else(
+            || format!("Stack from #{}", group.root),
+            |number| format!("Stack #{number}"),
+        ),
+        StackSource::BranchMatches => format!("Stack from #{}", group.root),
     };
     let row_id = SharedString::from(format!(
         "stack-header-{}-{}-{}",
@@ -227,6 +251,7 @@ fn render_rail(
     max_depth: usize,
     selected: bool,
     on_path: bool,
+    hollow_bg: gpui::Rgba,
 ) -> impl IntoElement {
     let depth = rail.lanes.len();
     let pitch = LANE_WIDTH.min(MAX_RAIL_INDENT / count_as_f32(max_depth.max(1)));
@@ -295,9 +320,95 @@ fn render_rail(
                 .bg(if selected {
                     theme::accent()
                 } else {
-                    theme::panel()
+                    hollow_bg
                 }),
         )
+}
+
+/// `[CHG-006]` `20px` inline section divider separating native GitHub stack PRs
+/// from branch-matched PRs stacked on top, bridging every continuing rail lane.
+fn render_mixed_split_divider(
+    pr_number: u64,
+    rail: &LayerRail,
+    max_depth: usize,
+    on_path: bool,
+    extra_count: usize,
+    native_stack: Option<u64>,
+) -> impl IntoElement {
+    let depth = rail.lanes.len();
+    let pitch = LANE_WIDTH.min(MAX_RAIL_INDENT / count_as_f32(max_depth.max(1)));
+    let x = |lane| 6. + count_as_f32(lane) * pitch;
+    let active_wire = if on_path {
+        theme::accent()
+    } else {
+        theme::border()
+    };
+
+    let mut divider = div()
+        .id(("mixed-stack-divider", pr_number))
+        .debug_selector(|| "queue-mixed-stack-divider".into())
+        .relative()
+        .w_full()
+        .h(px(MIXED_DIVIDER_HEIGHT))
+        .flex()
+        .items_center()
+        .bg(theme::card_header_bg())
+        .border_t_1()
+        .border_color(theme::stack_header_border())
+        .tooltip(TextTooltip::builder(native_stack.map_or_else(
+            || "Normal PRs branched on top of the GitHub stack".to_owned(),
+            |number| format!("Normal PRs branched on top of GitHub stack #{number}"),
+        )));
+
+    for (lane, continues) in rail.lanes.iter().enumerate() {
+        let color = if lane + 1 == depth {
+            Some(active_wire)
+        } else if *continues {
+            Some(theme::border())
+        } else {
+            None
+        };
+        if let Some(color) = color {
+            divider = divider.child(
+                div()
+                    .absolute()
+                    .left(px(4. + x(lane)))
+                    .top_0()
+                    .bottom_0()
+                    .w(px(1.))
+                    .bg(color),
+            );
+        }
+    }
+    if rail.straight_in {
+        divider = divider.child(
+            div()
+                .absolute()
+                .left(px(4. + x(depth)))
+                .top_0()
+                .bottom_0()
+                .w(px(1.))
+                .bg(active_wire),
+        );
+    }
+
+    let label_left = x(depth.saturating_sub(1)) + 14.;
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(
+            divider.child(
+                div()
+                    .ml(px(label_left))
+                    .text_size(px(9.5))
+                    .line_height(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::subtle())
+                    .child(format!("STACKED ON TOP · {extra_count}")),
+            ),
+        )
+        .child(div().w_full().h(px(1.)).bg(theme::card_divider()))
 }
 
 /// What one single-line layer row under a stack's header shows.
@@ -333,17 +444,71 @@ struct LayerMarks {
     viewer_review: Option<ViewerReview>,
 }
 
-/// Single-line 34px stack layer row inside the stack card: continuous rail,
-/// monospace `#number`, truncated title, compact badges, short age, and pin.
+/// Layout context for rendering one stack layer row inside its tree.
+pub(super) struct LayerRenderContext<'a> {
+    pub tab: QueueTab,
+    pub rail: &'a LayerRail,
+    pub max_depth: usize,
+    pub on_path: bool,
+    pub mixed: MixedLayerHighlight,
+    pub parent_hint: Option<String>,
+}
+
+/// Single-line 34px stack layer row inside the stack card, optionally preceded
+/// by the `20px` `"STACKED ON TOP"` divider inside a mixed GitHub stack.
 pub(super) fn render_layer_row(
-    tab: QueueTab,
     row: LayerRow,
+    ctx: LayerRenderContext<'_>,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let row_number = row.number;
+    let is_native_core = ctx.mixed == MixedLayerHighlight::NativeCore;
+    let layer_row = render_layer_row_body(
+        row,
+        ctx.tab,
+        ctx.rail,
+        ctx.max_depth,
+        ctx.on_path,
+        is_native_core,
+        ctx.parent_hint,
+        on_click,
+    );
+
+    match ctx.mixed {
+        MixedLayerHighlight::FirstStackedOnTop {
+            extra_count,
+            native_stack,
+        } => div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(render_mixed_split_divider(
+                row_number,
+                ctx.rail,
+                ctx.max_depth,
+                ctx.on_path,
+                extra_count,
+                native_stack,
+            ))
+            .child(layer_row)
+            .into_any_element(),
+        MixedLayerHighlight::None | MixedLayerHighlight::NativeCore => layer_row.into_any_element(),
+    }
+}
+
+/// The 34px single-line row itself: rail, `#number`, title, badges, age, pin.
+#[allow(clippy::too_many_arguments)]
+fn render_layer_row_body(
+    row: LayerRow,
+    tab: QueueTab,
     rail: &LayerRail,
     max_depth: usize,
     on_path: bool,
+    is_native_core: bool,
     parent_hint: Option<String>,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> AnyElement {
+) -> impl IntoElement {
+    let row_number = row.number;
     let is_selected = row.is_selected;
     let meta_color = if is_selected {
         theme::selected_meta()
@@ -359,8 +524,18 @@ pub(super) fn render_layer_row(
     } else {
         theme::text()
     };
+    let hollow_bg = if is_native_core {
+        theme::stack_native_bg()
+    } else {
+        theme::panel()
+    };
 
     card_row_frame(row.id, is_selected)
+        .when(is_native_core && !is_selected, |frame| {
+            frame
+                .bg(theme::stack_native_bg())
+                .hover(|style| style.bg(theme::stack_native_hover()))
+        })
         .when_some(parent_hint, |frame, hint| {
             frame.tooltip(TextTooltip::builder(hint))
         })
@@ -371,7 +546,7 @@ pub(super) fn render_layer_row(
         .items_center()
         .gap(px(6.))
         .on_click(on_click)
-        .child(render_rail(rail, max_depth, is_selected, on_path))
+        .child(render_rail(rail, max_depth, is_selected, on_path, hollow_bg))
         .child(
             div()
                 .relative()
@@ -381,11 +556,11 @@ pub(super) fn render_layer_row(
                 .text_size(px(11.))
                 .line_height(px(16.))
                 .text_color(meta_color)
-                .child(format!("#{}", row.number)),
+                .child(format!("#{row_number}")),
         )
         .child(
             div()
-                .debug_selector(move || format!("queue-layer-title-{}", row.number))
+                .debug_selector(move || format!("queue-layer-title-{row_number}"))
                 .flex_1()
                 .min_w_0()
                 .text_size(px(12.5))
@@ -420,5 +595,4 @@ pub(super) fn render_layer_row(
                 .child(NumberFlow::label(age))
         }))
         .children(row.pin)
-        .into_any_element()
 }

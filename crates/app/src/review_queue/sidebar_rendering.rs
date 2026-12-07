@@ -9,8 +9,11 @@ use super::pull_request_row_rendering::{RowMarks, RowSource, render_pull_request
 use super::queue_row::QueueRow;
 use super::refresh_status::RefreshStatus;
 use super::repo_group::RepoGroup;
+use super::stack_group::StackSource;
 use super::stack_key::StackKey;
-use super::stack_row_rendering::{on_layer_click, render_layer_row, render_stack_header};
+use super::stack_row_rendering::{
+    LayerRenderContext, MixedLayerHighlight, on_layer_click, render_layer_row, render_stack_header,
+};
 use crate::controls::{
     FoldChevron, FoldState, NumberFlow, PulsingStatus, RepoMonogram, ResizeEdge, ResizeHandle,
     TextTooltip,
@@ -535,13 +538,35 @@ impl ReviewQueue {
         let on_path = self
             .selected_pull_request()
             .is_some_and(|selected| self.trees.on_path(key, entry, selected));
+        let mixed = if tree.source() == StackSource::Mixed {
+            let is_native = node.is_native_stack_member();
+            let prev_is_native = entry
+                .checked_sub(1)
+                .and_then(|prev| tree.entries.get(prev))
+                .is_some_and(super::queue_trees::TreeEntry::is_native_stack_member);
+            if is_native {
+                MixedLayerHighlight::NativeCore
+            } else if prev_is_native {
+                MixedLayerHighlight::FirstStackedOnTop {
+                    extra_count: tree.extra_layer_count(),
+                    native_stack: tree.primary_native_stack(),
+                }
+            } else {
+                MixedLayerHighlight::None
+            }
+        } else {
+            MixedLayerHighlight::None
+        };
         let row_element = render_layer_row(
-            self.tab(),
             row,
-            &node.rail,
-            tree.max_depth,
-            on_path,
-            tree.parent_hint(entry),
+            LayerRenderContext {
+                tab: self.tab(),
+                rail: &node.rail,
+                max_depth: tree.max_depth,
+                on_path,
+                mixed,
+                parent_hint: tree.parent_hint(entry),
+            },
             on_click,
         );
         Some(row_element)

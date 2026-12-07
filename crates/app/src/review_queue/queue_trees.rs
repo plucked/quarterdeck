@@ -48,6 +48,26 @@ impl QueueTree {
             (false, _) => StackSource::GitHub,
         }
     }
+
+    /// How many entries belong to a native GitHub stack.
+    pub fn native_layer_count(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.is_native_stack_member())
+            .count()
+    }
+
+    /// How many entries are branch-matched PRs outside any native GitHub stack.
+    pub fn extra_layer_count(&self) -> usize {
+        self.entries.len().saturating_sub(self.native_layer_count())
+    }
+
+    /// The first native GitHub stack number in sidebar order, if any.
+    pub fn primary_native_stack(&self) -> Option<u64> {
+        self.entries
+            .iter()
+            .find_map(TreeEntry::native_stack_number)
+    }
 }
 
 /// A PR in depth-first queue order, with its native location when one exists.
@@ -63,6 +83,18 @@ pub(super) struct TreeEntry {
     pub rail: LayerRail,
     layer: Option<StackLayer>,
     missing_parent: bool,
+}
+
+impl TreeEntry {
+    /// Whether this entry belongs to a native GitHub stack.
+    pub fn is_native_stack_member(&self) -> bool {
+        self.native_stack.is_some()
+    }
+
+    /// The native GitHub stack number this entry belongs to, if any.
+    pub fn native_stack_number(&self) -> Option<u64> {
+        self.native_stack
+    }
 }
 
 /// One row's part of the rail. Each fork lane says whether another sibling follows.

@@ -63,6 +63,8 @@ pub struct ThemeColors {
     pub stack_border: Rgba,
     pub stack_header_bg: Rgba,
     pub stack_header_border: Rgba,
+    pub stack_native_bg: Rgba,
+    pub stack_native_hover: Rgba,
     pub card_divider: Rgba,
     pub card_header_bg: Rgba,
     pub card_header_border: Rgba,
@@ -93,6 +95,7 @@ impl ThemeColors {
     pub fn from_palette(palette: &Palette) -> Self {
         let raise_raw = |amount: f32| mix(palette.background, palette.text, amount);
         let surface_raw = raise_raw(0.06);
+        let hover_raw = raise_raw(0.09);
         let border_strong_raw = mix(palette.border, palette.text, 0.18);
         let muted_raw = fade_to_contrast(palette, MUTED_CONTRAST);
         let subtle_raw = fade_to_contrast(palette, SUBTLE_CONTRAST);
@@ -103,7 +106,7 @@ impl ThemeColors {
             surface: rgb(surface_raw),
             border: rgb(palette.border),
             border_strong: rgb(border_strong_raw),
-            hover: rgb(raise_raw(0.09)),
+            hover: rgb(hover_raw),
             selected: rgb(palette.selection),
             text: rgb(palette.text),
             muted: rgb(muted_raw),
@@ -133,6 +136,8 @@ impl ThemeColors {
             stack_border: rgb(mix(palette.border, palette.definition, 0.28)),
             stack_header_bg: rgb(mix(palette.line, palette.definition, 0.09)),
             stack_header_border: rgb(mix(palette.border, palette.definition, 0.26)),
+            stack_native_bg: rgb(mix(palette.line, palette.definition, 0.045)),
+            stack_native_hover: rgb(mix(hover_raw, palette.definition, 0.08)),
             card_divider: rgba(palette.border << 8 | 0x80),
             card_header_bg: rgb(mix(palette.line, palette.panel, 0.16)),
             card_header_border: rgba(palette.border << 8 | 0x99),

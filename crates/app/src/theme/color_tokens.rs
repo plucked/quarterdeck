@@ -89,6 +89,10 @@ color_tokens! {
     stack_header_bg,
     /// Stack card header bottom border (`mix(border, accent, 0.26)`).
     stack_header_border,
+    /// Native GitHub stack row wash inside a mixed stack (`mix(panel, accent, 0.045)`).
+    stack_native_bg,
+    /// Native GitHub stack row hover fill inside a mixed stack (`mix(hover, accent, 0.08)`).
+    stack_native_hover,
     /// Soft interior row divider inside grouped cards (`border` at 50% opacity).
     card_divider,
     /// Grouped card header strip background (`mix(panel, sidebar, 0.16)`).

@@ -250,6 +250,9 @@ fn repository_rows(
             source: tree.source(),
             branching: tree.branching,
             root: tree.entries[0].number,
+            native_count: tree.native_layer_count(),
+            extra_count: tree.extra_layer_count(),
+            native_stack: tree.primary_native_stack(),
         }));
         if !is_collapsed {
             rows.extend(

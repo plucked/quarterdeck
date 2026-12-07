@@ -31,4 +31,10 @@ pub struct StackGroup {
     pub source: StackSource,
     pub branching: bool,
     pub root: u64,
+    /// Number of layers belonging to a native GitHub stack.
+    pub native_count: usize,
+    /// Number of branch-matched layers stacked outside any native GitHub stack.
+    pub extra_count: usize,
+    /// Primary native GitHub stack number represented in this tree, if any.
+    pub native_stack: Option<u64>,
 }
